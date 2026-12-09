@@ -3,7 +3,7 @@
 **Chattingo** is a real-time multi-platform team chat and voice communication platform built for **Web** (React + Vite) and **Android Mobile** (React Native + Expo), backed by a **Node.js + Express + Socket.IO** server, **Neon PostgreSQL**, and peer-to-peer **WebRTC** audio rooms.
 
 - **Web App (Vercel):** https://chattingo.vercel.app
-- **Backend API & Signaling (Render):** https://chattingo-gb2d.onrender.com
+- **Backend Server:** Node.js + Express + Socket.IO (hosted on Render; configured via environment variables)
 - **Mobile App:** Android APK (`v2.0.1`, built with Expo EAS Cloud)
 - **Deployment Guide:** See [`DEPLOY.md`](./DEPLOY.md)
 
