@@ -1,26 +1,67 @@
+import { PermissionsAndroid, Platform } from 'react-native';
+
+let webrtcLib = null;
+try {
+  webrtcLib = require('react-native-webrtc');
+  if (typeof webrtcLib.registerGlobals === 'function') {
+    webrtcLib.registerGlobals();
+  }
+} catch {
+  webrtcLib = null;
+}
+
 /**
- * Mobile WebRTC Voice Manager.
- * - When `react-native-webrtc` (`registerGlobals()`) is active in an Expo Development Build,
- *   globalThis.RTCPeerConnection and navigator.mediaDevices stream real two-way audio
- *   with Web and Mobile peers via Socket.IO signaling.
- * - In Expo Go (no native WebRTC C++), gracefully syncs voice room state without crashing.
+ * Mobile WebRTC Voice Manager for Phone <-> Web and Phone <-> Phone calls.
+ * Uses react-native-webrtc + Socket.IO signaling + free Google STUN (and optional TURN).
  */
 export function createMobileVoiceManager(socket, { onNotice }) {
-  const PeerConn = globalThis.RTCPeerConnection;
-  const mediaDevices = globalThis.navigator?.mediaDevices;
+  const PeerConn = webrtcLib?.RTCPeerConnection || globalThis.RTCPeerConnection;
+  const SessDesc = webrtcLib?.RTCSessionDescription || globalThis.RTCSessionDescription;
+  const IceCand = webrtcLib?.RTCIceCandidate || globalThis.RTCIceCandidate;
+  const mediaDevices = webrtcLib?.mediaDevices || globalThis.navigator?.mediaDevices;
   const hasNativeRtc = Boolean(PeerConn && mediaDevices?.getUserMedia);
 
-  const peers = new Map();
+  const peers = new Map(); // socketId -> RTCPeerConnection
+  const remoteStreams = new Map(); // socketId -> MediaStream
   let localStream = null;
+  let isDeafened = false;
+
   const iceServers = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
   ];
 
+  if (process.env.EXPO_PUBLIC_TURN_URL) {
+    iceServers.push({
+      urls: process.env.EXPO_PUBLIC_TURN_URL,
+      username: process.env.EXPO_PUBLIC_TURN_USERNAME || '',
+      credential: process.env.EXPO_PUBLIC_TURN_CREDENTIAL || '',
+    });
+  }
+
+  async function requestAndroidMicPermission() {
+    if (Platform.OS !== 'android') return true;
+    const granted = await PermissionsAndroid.request(
+      PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+      {
+        title: 'Microphone Permission',
+        message: 'Chattingo needs microphone access for voice channels.',
+        buttonPositive: 'Allow',
+        buttonNegative: 'Cancel',
+      }
+    );
+    return granted === PermissionsAndroid.RESULTS.GRANTED;
+  }
+
   async function ensureMic(muted) {
     if (!hasNativeRtc) return null;
     if (localStream) return localStream;
     try {
+      const ok = await requestAndroidMicPermission();
+      if (!ok) {
+        onNotice?.('Joined as listener (microphone permission denied)');
+        return null;
+      }
       const stream = await mediaDevices.getUserMedia({ audio: true, video: false });
       stream.getAudioTracks().forEach((t) => {
         t.enabled = !muted;
@@ -51,6 +92,24 @@ export function createMobileVoiceManager(socket, { onNotice }) {
       }
     };
 
+    pc.ontrack = (event) => {
+      const stream = event.streams?.[0];
+      if (stream) {
+        remoteStreams.set(remoteSocketId, stream);
+        stream.getAudioTracks().forEach((t) => {
+          t.enabled = !isDeafened;
+        });
+      } else if (event.track) {
+        event.track.enabled = !isDeafened;
+      }
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        cleanupPeer(remoteSocketId);
+      }
+    };
+
     peers.set(remoteSocketId, pc);
     return pc;
   }
@@ -61,16 +120,18 @@ export function createMobileVoiceManager(socket, { onNotice }) {
       pc.close();
       peers.delete(remoteSocketId);
     }
+    remoteStreams.delete(remoteSocketId);
   }
 
   return {
     isNativeAudioSupported: hasNativeRtc,
 
-    async joinRoom(channelId, muted = false) {
+    async joinRoom(channelId, muted = false, deafened = false) {
+      isDeafened = deafened;
       await ensureMic(muted);
       socket.emit('voice:join', { channelId, muted });
       if (!hasNativeRtc) {
-        onNotice?.('Connected to room (use Expo Dev Build + react-native-webrtc for mobile mic)');
+        onNotice?.('Connected to room (native WebRTC build required for mic)');
       }
     },
 
@@ -92,6 +153,15 @@ export function createMobileVoiceManager(socket, { onNotice }) {
       socket.emit('voice:mute', { muted });
     },
 
+    setDeafened(deafened) {
+      isDeafened = deafened;
+      remoteStreams.forEach((stream) => {
+        stream.getAudioTracks().forEach((t) => {
+          t.enabled = !deafened;
+        });
+      });
+    },
+
     async handlePeersList(peerList) {
       if (!hasNativeRtc) return;
       for (const peer of peerList) {
@@ -107,11 +177,11 @@ export function createMobileVoiceManager(socket, { onNotice }) {
     },
 
     async handleSignal({ fromSocketId, signal }) {
-      if (!hasNativeRtc || !globalThis.RTCSessionDescription) return;
+      if (!hasNativeRtc || !SessDesc) return;
       const pc = createPeer(fromSocketId);
       if (!pc) return;
       if (signal.type === 'sdp') {
-        await pc.setRemoteDescription(new globalThis.RTCSessionDescription(signal.sdp));
+        await pc.setRemoteDescription(new SessDesc(signal.sdp));
         if (signal.sdp.type === 'offer') {
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
@@ -120,9 +190,9 @@ export function createMobileVoiceManager(socket, { onNotice }) {
             signal: { type: 'sdp', sdp: pc.localDescription },
           });
         }
-      } else if (signal.type === 'candidate' && signal.candidate && globalThis.RTCIceCandidate) {
+      } else if (signal.type === 'candidate' && signal.candidate && IceCand) {
         try {
-          await pc.addIceCandidate(new globalThis.RTCIceCandidate(signal.candidate));
+          await pc.addIceCandidate(new IceCand(signal.candidate));
         } catch {
           // Ignore stale candidates
         }

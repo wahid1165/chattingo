@@ -3,19 +3,21 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  BackHandler,
   FlatList,
   Image,
   KeyboardAvoidingView,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { io } from 'socket.io-client';
 import {
@@ -23,11 +25,14 @@ import {
   CornerUpLeft,
   Flame,
   Hash,
+  HeadphoneOff,
+  Headphones,
   Heart,
   LogOut,
   Menu,
   Mic,
   MicOff,
+  PhoneOff,
   Pin,
   Plus,
   ThumbsUp,
@@ -112,11 +117,11 @@ function BouncyMessageCard({ msg, sender, isMe, onReply, onReact, onDelete }) {
           </View>
         ) : null}
         <View style={styles.msgActions}>
-          <Pressable onPress={() => onReply(msg)} style={styles.miniAction}>
-            <CornerUpLeft size={14} color={COLORS.inkSecondary} />
+          <Pressable onPress={() => onReply(msg)} style={styles.miniAction} hitSlop={8}>
+            <CornerUpLeft size={15} color={COLORS.inkSecondary} />
           </Pressable>
-          <Pressable onPress={() => onDelete(msg)} style={styles.miniAction}>
-            <Trash2 size={14} color={COLORS.inkMuted} />
+          <Pressable onPress={() => onDelete(msg)} style={styles.miniAction} hitSlop={8}>
+            <Trash2 size={15} color={COLORS.inkMuted} />
           </Pressable>
         </View>
       </View>
@@ -158,7 +163,8 @@ function BouncyMessageCard({ msg, sender, isMe, onReply, onReact, onDelete }) {
   );
 }
 
-export default function App() {
+function AppInner() {
+  const insets = useSafeAreaInsets();
   const [booting, setBooting] = useState(true);
   const [apiUrl, setApiUrl] = useState('');
   const [token, setToken] = useState('');
@@ -174,6 +180,7 @@ export default function App() {
   const [activeChannelId, setActiveChannelId] = useState('');
   const [activeVoiceId, setActiveVoiceId] = useState(null);
   const [muted, setMuted] = useState(false);
+  const [deafened, setDeafened] = useState(false);
 
   const [draft, setDraft] = useState('');
   const [replyTarget, setReplyTarget] = useState(null);
@@ -191,9 +198,47 @@ export default function App() {
 
   const socketRef = useRef(null);
   const voiceRef = useRef(null);
+  const listRef = useRef(null);
   const activeChRef = useRef(activeChannelId);
   const currentUserRef = useRef(currentUser);
   const sendScale = useRef(new Animated.Value(1)).current;
+
+  const edgeSwipeResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (evt, gs) =>
+        evt.nativeEvent.pageX < 40 && gs.dx > 20 && Math.abs(gs.dy) < 24,
+      onPanResponderRelease: (_evt, gs) => {
+        if (gs.dx > 45) setDrawerOpen(true);
+      },
+    })
+  ).current;
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (createChannelOpen) {
+        setCreateChannelOpen(false);
+        return true;
+      }
+      if (createServerOpen) {
+        setCreateServerOpen(false);
+        return true;
+      }
+      if (membersOpen) {
+        setMembersOpen(false);
+        return true;
+      }
+      if (drawerOpen) {
+        setDrawerOpen(false);
+        return true;
+      }
+      if (replyTarget) {
+        setReplyTarget(null);
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [createChannelOpen, createServerOpen, membersOpen, drawerOpen, replyTarget]);
 
   useEffect(() => {
     activeChRef.current = activeChannelId;
@@ -350,6 +395,7 @@ export default function App() {
     setToken('');
     setCurrentUser(null);
     setActiveVoiceId(null);
+    setDeafened(false);
   };
 
   const handleLogout = async () => {
@@ -363,18 +409,18 @@ export default function App() {
 
   if (booting) {
     return (
-      <SafeAreaView style={styles.centerBoot}>
-        <StatusBar style="light" />
+      <View style={[styles.centerBoot, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+        <StatusBar style="light" translucent />
         <ActivityIndicator color={COLORS.accent} size="large" />
         <Text style={styles.bootText}>Connecting to Chattingo</Text>
-      </SafeAreaView>
+      </View>
     );
   }
 
   if (!token || !currentUser) {
     return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: COLORS.bgBase }}>
-        <StatusBar style="light" />
+      <View style={{ flex: 1, backgroundColor: COLORS.bgBase }}>
+        <StatusBar style="light" translucent />
         <AuthScreen
           initialApiUrl={apiUrl}
           onAuthenticated={async ({ token: nextToken, apiUrl: nextUrl }) => {
@@ -384,7 +430,7 @@ export default function App() {
             setToken(nextToken);
           }}
         />
-      </SafeAreaView>
+      </View>
     );
   }
 
@@ -394,6 +440,9 @@ export default function App() {
     channels.find((c) => c.id === activeChannelId) ||
     serverChannels.find((c) => c.kind !== 'voice') ||
     channels[0];
+  const activeVoiceChannel = activeVoiceId
+    ? channels.find((c) => c.id === activeVoiceId)
+    : null;
   const messages = messagesMap[activeChannel?.id] || [];
 
   const handleSend = () => {
@@ -485,9 +534,14 @@ export default function App() {
       voiceRef.current?.leaveRoom();
       setActiveVoiceId(null);
     } else {
-      await voiceRef.current?.joinRoom(vc.id, muted);
+      await voiceRef.current?.joinRoom(vc.id, muted, deafened);
       setActiveVoiceId(vc.id);
     }
+  };
+
+  const handleLeaveVoice = () => {
+    voiceRef.current?.leaveRoom();
+    setActiveVoiceId(null);
   };
 
   const handleDeleteUser = (user) => {
@@ -512,13 +566,16 @@ export default function App() {
     );
   };
 
+  const topPad = Math.max(insets.top, 8);
+  const bottomPad = Math.max(insets.bottom, 10);
+
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar style="light" />
+    <View style={styles.container} {...edgeSwipeResponder.panHandlers}>
+      <StatusBar style="light" translucent />
 
       {/* Top Bar */}
-      <View style={styles.topbar}>
-        <Pressable onPress={() => setDrawerOpen(true)} style={styles.iconBtn}>
+      <View style={[styles.topbar, { paddingTop: topPad, height: 52 + topPad }]}>
+        <Pressable onPress={() => setDrawerOpen(true)} style={styles.iconBtn} hitSlop={6}>
           <Menu size={20} color={COLORS.inkPrimary} />
         </Pressable>
         <View style={styles.topTitleWrap}>
@@ -535,17 +592,64 @@ export default function App() {
               voiceRef.current?.setMuted(next);
             }}
             style={[styles.voiceBadge, muted && { backgroundColor: COLORS.negativeSoft }]}
+            hitSlop={6}
           >
-            {muted ? <MicOff size={14} color={COLORS.negative} /> : <Mic size={14} color={COLORS.positive} />}
+            {muted ? <MicOff size={15} color={COLORS.negative} /> : <Mic size={15} color={COLORS.positive} />}
           </Pressable>
         ) : null}
-        <Pressable onPress={() => setMembersOpen(true)} style={styles.iconBtn}>
+        <Pressable onPress={() => setMembersOpen(true)} style={styles.iconBtn} hitSlop={6}>
           <Users size={18} color={COLORS.inkPrimary} />
         </Pressable>
-        <Pressable onPress={handleLogout} style={styles.iconBtn}>
+        <Pressable onPress={handleLogout} style={styles.iconBtn} hitSlop={6}>
           <LogOut size={18} color={COLORS.negative} />
         </Pressable>
       </View>
+
+      {activeVoiceChannel ? (
+        <View style={styles.voiceBar}>
+          <View style={styles.voiceBarInfo}>
+            <View style={styles.voiceDot} />
+            <Text style={styles.voiceBarText} numberOfLines={1}>
+              Voice · {activeVoiceChannel.name} ({(voiceRooms[activeVoiceChannel.id] || []).length} live)
+            </Text>
+          </View>
+          <View style={styles.voiceBarActions}>
+            <Pressable
+              onPress={() => {
+                const next = !muted;
+                setMuted(next);
+                voiceRef.current?.setMuted(next);
+              }}
+              style={[styles.voiceCtrlBtn, muted && styles.voiceCtrlDanger]}
+              hitSlop={6}
+            >
+              {muted ? <MicOff size={15} color={COLORS.negative} /> : <Mic size={15} color={COLORS.inkPrimary} />}
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                const next = !deafened;
+                setDeafened(next);
+                voiceRef.current?.setDeafened(next);
+              }}
+              style={[styles.voiceCtrlBtn, deafened && styles.voiceCtrlDanger]}
+              hitSlop={6}
+            >
+              {deafened ? (
+                <HeadphoneOff size={15} color={COLORS.negative} />
+              ) : (
+                <Headphones size={15} color={COLORS.inkPrimary} />
+              )}
+            </Pressable>
+            <Pressable
+              onPress={handleLeaveVoice}
+              style={[styles.voiceCtrlBtn, styles.voiceCtrlDanger]}
+              hitSlop={6}
+            >
+              <PhoneOff size={15} color={COLORS.negative} />
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
 
       {notice ? (
         <View style={styles.noticeBanner}>
@@ -556,12 +660,18 @@ export default function App() {
       {/* Chat Stream + Composer */}
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <FlatList
+          ref={listRef}
           data={messages}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.streamList}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          onContentSizeChange={() => {
+            if (messages.length > 0) listRef.current?.scrollToEnd({ animated: false });
+          }}
           renderItem={({ item }) => (
             <BouncyMessageCard
               msg={item}
@@ -588,13 +698,13 @@ export default function App() {
             <Text style={styles.replyBannerText} numberOfLines={1}>
               Replying to {usersMap[replyTarget.senderId]?.name || 'Member'}: {replyTarget.text}
             </Text>
-            <Pressable onPress={() => setReplyTarget(null)}>
+            <Pressable onPress={() => setReplyTarget(null)} hitSlop={8}>
               <X size={16} color={COLORS.inkMuted} />
             </Pressable>
           </View>
         ) : null}
 
-        <View style={styles.composerRow}>
+        <View style={[styles.composerRow, { paddingBottom: bottomPad }]}>
           <TextInput
             style={styles.composerInput}
             value={draft}
@@ -622,19 +732,26 @@ export default function App() {
       </KeyboardAvoidingView>
 
       {/* Servers & Channels Modal Drawer */}
-      <Modal visible={drawerOpen} animationType="slide" transparent>
+      <Modal
+        visible={drawerOpen}
+        animationType="slide"
+        transparent
+        statusBarTranslucent
+        onRequestClose={() => setDrawerOpen(false)}
+      >
         <View style={styles.drawerOverlay}>
-          <View style={styles.drawerSheet}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setDrawerOpen(false)} />
+          <View style={[styles.drawerSheet, { paddingBottom: bottomPad }]}>
             <View style={styles.drawerHead}>
               <Text style={styles.drawerTitle}>{activeServer?.name || 'Chattingo'}</Text>
-              <Pressable onPress={() => setDrawerOpen(false)} style={styles.iconBtn}>
+              <Pressable onPress={() => setDrawerOpen(false)} style={styles.iconBtn} hitSlop={8}>
                 <X size={18} color={COLORS.inkPrimary} />
               </Pressable>
             </View>
 
             <View style={styles.drawerBody}>
               {/* Server Rail */}
-              <ScrollView style={styles.mobileRail}>
+              <ScrollView style={styles.mobileRail} showsVerticalScrollIndicator={false}>
                 {servers.map((srv) => {
                   const active = srv.id === activeServer?.id;
                   return (
@@ -667,10 +784,10 @@ export default function App() {
               </ScrollView>
 
               {/* Channel List */}
-              <ScrollView style={styles.mobileChannels}>
+              <ScrollView style={styles.mobileChannels} showsVerticalScrollIndicator={false}>
                 <View style={styles.chSectionRow}>
                   <Text style={styles.chSectionLabel}>Text channels</Text>
-                  <Pressable onPress={() => setCreateChannelOpen(true)}>
+                  <Pressable onPress={() => setCreateChannelOpen(true)} hitSlop={8}>
                     <Plus size={16} color={COLORS.inkSecondary} />
                   </Pressable>
                 </View>
@@ -722,16 +839,23 @@ export default function App() {
       </Modal>
 
       {/* Members Modal */}
-      <Modal visible={membersOpen} animationType="slide" transparent>
+      <Modal
+        visible={membersOpen}
+        animationType="slide"
+        transparent
+        statusBarTranslucent
+        onRequestClose={() => setMembersOpen(false)}
+      >
         <View style={styles.drawerOverlay}>
-          <View style={styles.drawerSheet}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setMembersOpen(false)} />
+          <View style={[styles.drawerSheet, { paddingBottom: bottomPad }]}>
             <View style={styles.drawerHead}>
               <Text style={styles.drawerTitle}>Members ({Object.keys(usersMap).length})</Text>
-              <Pressable onPress={() => setMembersOpen(false)} style={styles.iconBtn}>
+              <Pressable onPress={() => setMembersOpen(false)} style={styles.iconBtn} hitSlop={8}>
                 <X size={18} color={COLORS.inkPrimary} />
               </Pressable>
             </View>
-            <ScrollView style={{ padding: 16 }}>
+            <ScrollView style={{ padding: 16 }} showsVerticalScrollIndicator={false}>
               {Object.values(usersMap).map((m) => (
                 <View key={m.id} style={styles.memberRow}>
                   <View style={[styles.avatarBox, { borderColor: m.tone || COLORS.accent }]}>
@@ -744,7 +868,7 @@ export default function App() {
                     <Text style={styles.memberStatus}>{m.status}</Text>
                   </View>
                   {m.id === currentUser.id ? (
-                    <Pressable onPress={() => handleDeleteUser(m)} style={styles.iconBtn}>
+                    <Pressable onPress={() => handleDeleteUser(m)} style={styles.iconBtn} hitSlop={8}>
                       <Trash2 size={16} color={COLORS.negative} />
                     </Pressable>
                   ) : null}
@@ -756,8 +880,15 @@ export default function App() {
       </Modal>
 
       {/* Create Server Modal */}
-      <Modal visible={createServerOpen} animationType="fade" transparent>
+      <Modal
+        visible={createServerOpen}
+        animationType="fade"
+        transparent
+        statusBarTranslucent
+        onRequestClose={() => setCreateServerOpen(false)}
+      >
         <View style={styles.modalBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setCreateServerOpen(false)} />
           <View style={styles.modalCard}>
             <Text style={styles.drawerTitle}>Create a server</Text>
             <TextInput
@@ -793,8 +924,15 @@ export default function App() {
       </Modal>
 
       {/* Create Channel Modal */}
-      <Modal visible={createChannelOpen} animationType="fade" transparent>
+      <Modal
+        visible={createChannelOpen}
+        animationType="fade"
+        transparent
+        statusBarTranslucent
+        onRequestClose={() => setCreateChannelOpen(false)}
+      >
         <View style={styles.modalBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setCreateChannelOpen(false)} />
           <View style={styles.modalCard}>
             <Text style={styles.drawerTitle}>Create channel</Text>
             <TextInput
@@ -817,13 +955,30 @@ export default function App() {
         </View>
       </Modal>
 
-      {showWelcome && currentUser ? (
-        <MobileWelcomeOverlay
-          userName={currentUser.name}
-          onDone={() => setShowWelcome(false)}
-        />
-      ) : null}
-    </SafeAreaView>
+      {/* Full-Screen Centered Welcome Modal */}
+      <Modal
+        visible={Boolean(showWelcome && currentUser)}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setShowWelcome(false)}
+      >
+        {currentUser ? (
+          <MobileWelcomeOverlay
+            userName={currentUser.name}
+            onDone={() => setShowWelcome(false)}
+          />
+        ) : null}
+      </Modal>
+    </View>
+  );
+}
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <AppInner />
+    </SafeAreaProvider>
   );
 }
 
@@ -841,17 +996,41 @@ const styles = StyleSheet.create({
     gap: 8,
     backgroundColor: COLORS.bgDeep,
   },
-  iconBtn: { width: 36, height: 36, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  iconBtn: { width: 40, height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   topTitleWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
   topTitle: { color: COLORS.inkPrimary, fontSize: 16, fontWeight: '600' },
   voiceBadge: {
     paddingHorizontal: 10,
-    height: 30,
+    height: 32,
     borderRadius: 8,
     backgroundColor: COLORS.positiveSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  voiceBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    backgroundColor: COLORS.bgCard,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.hairline,
+    gap: 10,
+  },
+  voiceBarInfo: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  voiceDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.positive },
+  voiceBarText: { color: COLORS.positive, fontSize: 13, fontWeight: '600', flex: 1 },
+  voiceBarActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  voiceCtrlBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: COLORS.bgRaised,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceCtrlDanger: { backgroundColor: COLORS.negativeSoft },
   noticeBanner: { backgroundColor: COLORS.accentSoft, padding: 8, alignItems: 'center' },
   noticeText: { color: COLORS.accent, fontSize: 12 },
   streamList: { padding: 14, gap: 10 },
@@ -887,8 +1066,14 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   pinPillText: { color: COLORS.accent, fontSize: 10 },
-  msgActions: { marginLeft: 'auto', flexDirection: 'row', gap: 6 },
-  miniAction: { padding: 4 },
+  msgActions: { marginLeft: 'auto', flexDirection: 'row', gap: 4 },
+  miniAction: {
+    padding: 6,
+    minWidth: 30,
+    minHeight: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   quoteBar: {
     borderLeftWidth: 2,
     borderLeftColor: COLORS.accent,
@@ -1071,11 +1256,11 @@ const styles = StyleSheet.create({
   },
   primBtnText: { color: COLORS.accentInk, fontSize: 13, fontWeight: '600' },
   welcomeOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    flex: 1,
     backgroundColor: 'rgba(10,9,8,0.78)',
     alignItems: 'center',
     justifyContent: 'center',
-    zIndex: 100,
+    padding: 24,
   },
   welcomeBox: {
     backgroundColor: COLORS.bgCard,

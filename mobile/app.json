@@ -2,7 +2,7 @@
   "expo": {
     "name": "Chattingo",
     "slug": "chattingo",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -16,12 +16,14 @@
     },
     "android": {
       "package": "com.chattingo.app",
+      "versionCode": 2,
+      "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#12110f",
+        "backgroundColor": "#efe9de",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -29,6 +31,15 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "5af8b875-9e22-4d0c-bc09-0f13f8eb7994"
+      }
+    },
+    "owner": "wahid_1165",
+    "plugins": [
+      "@config-plugins/react-native-webrtc"
+    ]
   }
 }

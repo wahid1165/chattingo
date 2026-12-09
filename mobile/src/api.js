@@ -1,5 +1,4 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Platform } from 'react-native';
 
 const TOKEN_KEY = 'chattingo_mobile_token';
 const URL_KEY = 'chattingo_mobile_api_url';
@@ -8,11 +7,7 @@ export function getDefaultApiUrl() {
   if (process.env.EXPO_PUBLIC_API_URL) {
     return process.env.EXPO_PUBLIC_API_URL;
   }
-  // Android emulator maps host localhost to 10.0.2.2
-  if (Platform.OS === 'android') {
-    return 'http://10.0.2.2:4000';
-  }
-  return 'http://localhost:4000';
+  return 'https://chattingo-gb2d.onrender.com';
 }
 
 export async function loadSession() {

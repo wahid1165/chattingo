@@ -68,7 +68,7 @@ export function createVoiceManager(socket, { onStatusToast, onAudioState }) {
         audioEl.muted = isDeafened;
         remoteAudios.set(remoteSocketId, audioEl);
       }
-      audioEl.srcObject = event.streams[0];
+      audioEl.srcObject = event.streams?.[0] || new MediaStream([event.track]);
     };
 
     pc.onconnectionstatechange = () => {

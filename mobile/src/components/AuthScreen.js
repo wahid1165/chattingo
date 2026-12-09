@@ -11,12 +11,14 @@ import {
   View,
 } from 'react-native';
 import { ArrowRight, Check, Server, User } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { mobileApi, saveApiUrl } from '../api';
 import { COLORS } from '../theme';
 
 const LOGO_IMG = require('../../assets/logo.png');
 
 export default function AuthScreen({ initialApiUrl, onAuthenticated }) {
+  const insets = useSafeAreaInsets();
   const [mode, setMode] = useState('guest'); // 'guest' | 'login' | 'register'
   const [serverUrl, setServerUrl] = useState(initialApiUrl);
   const [showServerUrl, setShowServerUrl] = useState(false);
@@ -74,8 +76,14 @@ export default function AuthScreen({ initialApiUrl, onAuthenticated }) {
 
   return (
     <KeyboardAvoidingView
-      style={styles.shell}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={[
+        styles.shell,
+        {
+          paddingTop: Math.max(insets.top, 16),
+          paddingBottom: Math.max(insets.bottom, 16),
+        },
+      ]}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <Animated.View style={[styles.card, { transform: [{ translateX: shakeX }] }]}>
         <View style={styles.brandRow}>
