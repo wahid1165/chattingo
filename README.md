@@ -1,203 +1,116 @@
 # Chattingo
 
-**Chattingo** is a real-time multi-platform team chat and voice communication platform built for **Web** (React + Vite) and **Android Mobile** (React Native + Expo), backed by a **Node.js + Express + Socket.IO** server, **Neon PostgreSQL**, and peer-to-peer **WebRTC** audio rooms.
+**Chattingo** is a real-time multi-platform chat and voice communication application built for **Web** and **Android**, enabling instant team channels, private direct messages, and peer-to-peer live audio rooms.
 
-- **Web App (Vercel):** https://chattingo.vercel.app
-- **Backend Server:** Node.js + Express + Socket.IO (hosted on Render; configured via environment variables)
-- **Mobile App:** Android APK (`v2.0.1`, built with Expo EAS Cloud)
+- **Platforms:** Web (`chat-app/`) & Android Mobile (`mobile/`)
 - **Deployment Guide:** See [`DEPLOY.md`](./DEPLOY.md)
 
 ---
 
-## How It Works (Architecture)
+## How It Works
 
 ```mermaid
 flowchart LR
-  Web["Web Client\n(React 19 + Vite)"] <-- "REST (HTTPS) + Socket.IO" --> Server["Backend Server\n(Express 5 + Socket.IO 4.8)"]
-  Mobile["Mobile App v2.0.1\n(React Native 0.88 + Expo 58)"] <-- "REST (HTTPS) + Socket.IO" --> Server
-  Server <-- "SQL (pg Pool)" --> DB[("Neon PostgreSQL\n(or local JSON fallback)")]
-  Web <-- "WebRTC Peer Audio\n(STUN: stun.l.google.com:19302)" --> Mobile
+  Web["Web Client\n(React + Vite)"] <-- "HTTPS + Socket.IO" --> Server["Backend Server\n(Node.js + Express + Socket.IO)"]
+  Mobile["Mobile App\n(React Native + Expo)"] <-- "HTTPS + Socket.IO" --> Server
+  Server <-- "SQL / Local Store" --> DB[("PostgreSQL Database")]
+  Web <-- "WebRTC Peer Audio" --> Mobile
 ```
 
-1. **Authentication & Session Bootstrap:**
-   - Users join instantly as **Quick Guests** (`POST /api/auth/guest`) or register/sign in with email & `bcryptjs`-hashed passwords (`POST /api/auth/register`, `POST /api/auth/login`).
-   - Quick Guest accounts are automatically removed from the database when they log out or disconnect from their last active socket, keeping the member list clean.
-   - The server issues a 7-day signed **JWT (`jsonwebtoken`)** used to authenticate all REST requests (`Authorization: Bearer <token>`) and Socket.IO connections (`handshake.auth.token`).
-   - On startup, `/api/bootstrap` loads the workspace state (members, servers, accessible channels/DMs, message histories, and active voice room participants).
+1. **Workspace & Messaging Sync:**
+   - Web and Mobile clients connect to a central **Node.js + Express + Socket.IO** backend using environment-configured URLs.
+   - Messages, replies, reactions, pinned messages, typing status, presence updates (`Online`, `Away`, `Offline`), servers, and channels sync across all active devices in real time.
+   - **Quick Guest Mode** lets visitors join and chat immediately without permanent clutter—guest accounts are cleaned up automatically on logout or disconnect.
 
-2. **Real-Time Messaging, Reactions & Private DMs:**
-   - Messages (`message:send`), deletions (`message:delete`), emoji reactions (`message:react`), typing indicators (`typing:start` / `typing:stop`), and pinned messages (`message:pin`) synchronize over **Socket.IO** in real time across Web and Mobile clients.
-   - **1-on-1 Direct Messages (`POST /api/dms`)** create deterministic DM channels scoped strictly to the two participating user IDs—filtered on `/api/bootstrap` and routed only to participant sockets (`emitToChannelAudience`).
+2. **Private 1-on-1 Direct Messages:**
+   - Dedicated Direct Messages workspace accessible from the left navigation rail, Members drawer, or Quick Search, isolating conversations strictly between participants.
 
-3. **Cross-Platform Voice Calls (Phone ↔ Web & Phone ↔ Phone):**
-   - Joining a Voice Channel emits `voice:join` to the Node.js signaling server, which returns existing peers (`voice:peers`) and broadcasts room occupancy (`voice:rooms`).
-   - Clients form a **WebRTC mesh** using standard browser `RTCPeerConnection` on Web (`chat-app/src/utils/webrtc.js`) and native `react-native-webrtc` on Android (`mobile/src/voice.js`), exchanging SDP offers/answers and ICE candidates via `voice:signal` using free Google STUN servers (`stun:stun.l.google.com:19302`).
+3. **Live Voice Rooms (Phone ↔ Web & Phone ↔ Phone):**
+   - Joining a voice channel coordinates peer discovery through Socket.IO signaling, then streams live audio directly peer-to-peer using **WebRTC** (`RTCPeerConnection` on Web and `react-native-webrtc` on Android) with in-call **Mute**, **Deafen**, and **Leave** controls.
 
-4. **Database & Fallback Storage (`server/db.js`):**
-   - When `DATABASE_URL` is configured, Chattingo connects to **Neon PostgreSQL** and auto-initializes the `users`, `servers`, `channels`, and `messages` schema on startup.
-   - When `DATABASE_URL` is omitted (for offline local runs or tests), it transparently switches to a persistent local JSON store (`server/data/chattingo.json`).
+4. **Flexible Persistence:**
+   - Stores users, servers, channels, and chat history in **PostgreSQL** (`pg`), with an automatic local file storage fallback when no database URL is provided for offline development.
 
 ---
 
-## Tech Stack (What Is Used to Build This)
+## Tech Stack (What Was Used to Build This)
 
 ### Backend (`server/`)
-| Package / Tool | Version | Purpose |
+| Package | Version | Purpose |
 |---|---|---|
-| **Node.js + Express** | `express ^5.1.0` | REST API server, health checks, security headers, rate limiting |
-| **Socket.IO** | `^4.8.1` | Authenticated real-time events, presence, and WebRTC signaling |
-| **PostgreSQL (`pg`)** | `^8.16.0` | Cloud persistence with Neon PostgreSQL |
-| **JWT (`jsonwebtoken`)** | `^9.0.2` | Stateless bearer authentication (REST + Socket.IO) |
+| **Express** | `^5.1.0` | HTTP server and workspace/auth controllers |
+| **Socket.IO** | `^4.8.1` | Bidirectional real-time events and WebRTC signaling |
+| **PostgreSQL (`pg`)** | `^8.16.0` | Cloud database integration |
+| **jsonwebtoken** | `^9.0.2` | Token-based session verification |
 | **bcryptjs** | `^3.0.2` | Password hashing |
-| **cors** | `^2.8.5` | Origin allowlisting (`CLIENT_ORIGIN`) |
-| **dotenv** | `^16.5.0` | Environment variable loading |
+| **cors** & **dotenv** | `^2.8.5` / `^16.5.0` | Cross-origin policy and environment configuration |
 
-### Web Frontend (`chat-app/`)
-| Package / Tool | Version | Purpose |
+### Web Application (`chat-app/`)
+| Package | Version | Purpose |
 |---|---|---|
-| **React** | `^19.1.0` | Component UI (`AuthGate`, `ServerRail`, `Sidebar`, `MessageStream`, `MemberList`, `AdvancedHoverMenu`) |
-| **Vite** | `^6.3.5` | Development server & production bundle build |
-| **Socket.IO Client** | `^4.8.4` | Real-time chat, presence, and WebRTC signaling |
-| **Lucide React** | `^0.511.0` | Iconography |
-| **Browser WebRTC API** | Native | Peer-to-peer voice audio streams |
+| **React & React DOM** | `^19.1.0` | Interactive UI, themes, and animations |
+| **Vite** | `^6.3.5` | Fast dev server and production bundler |
+| **Socket.IO Client** | `^4.8.4` | Real-time messaging, presence, and voice signaling |
+| **Lucide React** | `^0.511.0` | UI icon set |
+| **Browser WebRTC** | Native | Peer-to-peer voice streaming |
 
-### Android Mobile App (`mobile/` — `v2.0.1`)
-| Package / Tool | Version | Purpose |
+### Android Mobile App (`mobile/`)
+| Package | Version | Purpose |
 |---|---|---|
-| **React Native + Expo** | `0.88.2` / `~58.1.2` | Cross-platform native UI built with Expo EAS Cloud |
-| **react-native-webrtc** | `^155.0.2` | Native Android audio capture, ICE/SDP, and playback for Phone ↔ Web & Phone ↔ Phone voice |
-| **@config-plugins/react-native-webrtc** | `^15.0.2` | Android manifest permissions (`RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`) |
-| **react-native-safe-area-context** | `~5.11.1` | Status bar / notch / bottom gesture navigation inset handling |
-| **@react-native-async-storage/async-storage** | `2.2.0` | Persistent auth token, theme, and motion preferences |
-| **Socket.IO Client** | `^4.8.4` | Real-time sync with Web & Backend |
-| **Lucide React Native + SVG** | `^1.89.0` / `15.16.0` | Crisp UI icons |
+| **React Native & Expo** | `0.88.2` / `~58.1.2` | Native Android interface built via Expo EAS |
+| **react-native-webrtc** | `^155.0.2` | Native audio capture & WebRTC voice calls |
+| **@config-plugins/react-native-webrtc** | `^15.0.2` | Native audio permissions configuration |
+| **react-native-safe-area-context** | `~5.11.1` | Edge-to-edge status bar and gesture bar spacing |
+| **AsyncStorage** | `2.2.0` | Local session, theme, and motion preferences |
+| **Socket.IO Client** | `^4.8.4` | Live real-time sync with Web & Backend |
+| **Lucide React Native** | `^1.89.0` | Mobile icon set |
 
 ---
 
-## Repository Structure
+## Key Features
+
+- **Servers, Text & Voice Channels:** Create servers from templates, organize Text & Voice channels, and pin frequently used channels to the top.
+- **1-on-1 Direct Messages & Quick Search:** Jump between channels, people, DMs, and past messages instantly.
+- **Rich Message Actions:** Quote replies, emoji reactions, message pinning, and pinned message viewer.
+- **Live Voice Calling:** Cross-platform audio rooms between Android phones and web browsers with Mute, Deafen, and participant indicators.
+- **Presence & Member Directory:** Separate **Online** and **Offline** member counts with status switching (`Online`, `Away`, `Offline`).
+- **Customization & Thread Tools:** Switch between **Dark Studio** and **Light Paper** themes, toggle **Reduced Motion** and **Compact Messages**, summarize threads, and export Markdown transcripts.
+
+---
+
+## Project Structure
 
 ```text
 chattingo/
-├── README.md                  # Architecture, features, API, and build documentation
-├── DEPLOY.md                  # Step-by-step free cloud setup (Neon + Render + Vercel)
-├── render.yaml                # Render Blueprint config for server/
-├── server/
-│   ├── index.js               # Express REST API, Socket.IO gateway, rate limits & logging
-│   ├── db.js                  # PostgreSQL & local JSON store + schema initializer
-│   ├── check-db.js            # Database connectivity check script
-│   ├── security.test.js       # 11-check automated security boundary test suite
-│   ├── .env.example           # Required server env template (no real secrets)
-│   └── package.json
-├── chat-app/
-│   ├── vercel.json            # Vercel SPA rewrite configuration
-│   ├── vite.config.js
-│   ├── src/
-│   │   ├── App.jsx            # Web workspace state & Socket.IO handlers
-│   │   ├── components/        # ServerRail, Sidebar, MessageStream, MemberList, Overlays, Hover Menu
-│   │   ├── styles/            # Dark Studio & Light Paper CSS tokens and layout rules
-│   │   └── utils/             # REST helper (api.js), WebRTC manager (webrtc.js), motion helpers
-│   └── package.json
-└── mobile/
-    ├── app.json               # Expo config (com.chattingo.app, v2.0.1, adaptive wolf icon)
-    ├── eas.json               # Expo EAS preview APK & production build profiles
-    ├── App.js                 # Mobile root app, navigation, chat stream, voice bar & modals
-    ├── assets/                # Adaptive Android wolf icons, splash screen & UI brand tile
-    ├── src/
-    │   ├── api.js             # Mobile REST API & AsyncStorage persistence
-    │   ├── theme.js           # Dark Studio & Light Paper palettes
-    │   ├── voice.js           # Native react-native-webrtc voice manager
-    │   └── components/
-    │       ├── AuthScreen.js      # Clean Quick Join / Sign In / Register screen
-    │       ├── LeftDrawer.js      # Left-to-right animated sidebar (DMs, servers, channels, voice, footer)
-    │       ├── MembersSheet.js    # Online / Offline member counts, status cycling & DM actions
-    │       ├── SearchModal.js     # Instant search across channels, DMs, members & messages
-    │       └── SettingsModal.js   # Tabbed settings: Pinned, Thread Tools, Look & Motion, Manage & Logout
-    └── package.json
+├── README.md          # Project overview, architecture & tech stack
+├── DEPLOY.md          # Environment setup & deployment guide
+├── render.yaml        # Deployment manifest for server/
+├── server/            # Node.js backend (Express, Socket.IO, PostgreSQL/local store)
+├── chat-app/          # React + Vite web client
+└── mobile/            # React Native + Expo Android client
 ```
-
----
-
-## Core Features
-
-### Workspaces, Channels & Voice
-- **Servers & Channels:** Create custom colored servers with starter templates (`general`, `design-review`, `Studio Lounge`) and add new **Text** or **Voice** channels.
-- **Pinned Channels:** Pin important text channels to the top of the sidebar (`PATCH /api/channels/:id/pin`).
-- **Voice Rooms:** Real-time WebRTC audio calls with **Mute**, **Deafen**, **Leave Call**, and live active peer lists synced between Android and Web browsers.
-
-### Messaging, Search & Direct Messages
-- **1-on-1 Direct Messages (`DMs`):** Dedicated Home/DM view in the left rail; tap **+** or tap any user in **Members** / **Search** to open a private conversation.
-- **Quick Search:** Search channels, DMs, members, and message history (`Ctrl+K` / Search bar on Web; Search modal on Mobile).
-- **Rich Interactions:** Quote replies, emoji reactions (`Thumbs Up`, `Heart`, `Flame`), typing indicators, and message pinning/unpinning.
-
-### Settings, Appearance & Accessibility
-- **Pinned Messages Viewer:** View and unpin pinned messages in the active channel directly from the Top Bar pill or Settings.
-- **Thread Tools:** Generate live thread summaries (message count, participants, reactions, replies) and export clean Markdown transcripts (via browser toast/export on Web or native Android Share sheet on Mobile).
-- **Appearance & Motion:** Toggle between **Dark Studio** and **Light Paper** themes, enable **Reduced Motion**, and switch **Compact Messages** mode.
-- **Account & Owner Controls:** Presence selector (`Online` / `Away` / `Offline`), owner-gated server & channel deletion, self-account deletion, and instant guest cleanup on logout.
-
----
-
-## Backend API & Socket.IO Reference
-
-### REST Endpoints (`server/index.js`)
-| Method & Path | Auth | Description |
-|---|---|---|
-| `GET /health` | Public | Health check & active `dbMode` (`postgres` or `local-file`) |
-| `POST /api/auth/register` | Public (rate-limited) | Create a persistent user account (`201`) |
-| `POST /api/auth/login` | Public (rate-limited) | Authenticate with email/password (`200`) |
-| `POST /api/auth/guest` | Public (rate-limited) | Create an ephemeral Quick Guest session (`201`) |
-| `POST /api/auth/logout` | Bearer JWT | Marks user `offline` (or deletes guest account) |
-| `GET /api/bootstrap` | Bearer JWT | Loads `me`, `users`, `servers`, permitted `channels`/`dm`s, `messagesMap`, `voiceRooms` |
-| `POST /api/dms` | Bearer JWT | Opens or creates a private 1-on-1 DM with `recipientId` |
-| `POST /api/servers` | Bearer JWT | Creates a new server + starter text & voice channels |
-| `DELETE /api/servers/:id` | Bearer JWT (Owner) | Deletes a server (`403` for non-owners or `'home'`) |
-| `POST /api/channels` | Bearer JWT | Creates a text or voice channel inside a server |
-| `DELETE /api/channels/:id` | Bearer JWT (Owner) | Deletes a server channel (`403` for non-owners or DMs) |
-| `PATCH /api/channels/:id/pin` | Bearer JWT | Toggles `pinned` state on a channel |
-| `DELETE /api/users/:id` | Bearer JWT (Self) | Deletes own account & revokes active sockets (`403` for other users) |
-
-### Socket.IO Events
-- **Chat:** `message:send`, `message:new`, `message:delete`, `message:deleted`, `message:restore`, `message:react`, `message:reacted`, `message:pin`, `message:pinned`
-- **Presence & Typing:** `typing:start`, `typing:stop`, `typing:update`, `status:change`, `user:status`, `user:joined`, `user:deleted`
-- **Workspace Sync:** `server:created`, `server:deleted`, `channel:created`, `channel:deleted`, `channel:pinned`, `session:revoked`
-- **WebRTC Signaling:** `voice:join`, `voice:leave`, `voice:mute`, `voice:peers`, `voice:peer-joined`, `voice:peer-left`, `voice:rooms`, `voice:signal`
-
----
-
-## Security & Verification (`server/security.test.js`)
-
-Chattingo includes an automated **11-check security boundary suite** (`npm test` in `server/`) verifying:
-1. Zero backend secrets (`npg_`, `postgresql://`, `JWT_SECRET`) in client bundles/source.
-2. Unauthenticated `/api/bootstrap` rejected (`401`).
-3. Cross-user account deletion blocked (`403`).
-4. Non-owner server deletion blocked (`403`).
-5. Cross-user message deletion rejected.
-6. Spoofed undo/restore rejected.
-7. Messages over 2,000 characters rejected.
-8. Unsafe `javascript:` attachment URLs rejected.
-9. Rapid message bursts throttled per user.
-10. Third-party DM visibility and message injection blocked.
-11. Ephemeral Quick Guest accounts deleted immediately on logout/disconnect.
 
 ---
 
 ## Local Development
 
+Set your own environment variables locally (never commit `.env` files):
+
 ```bash
-# 1. Backend (runs on http://localhost:4000; uses local JSON if DATABASE_URL is unset)
+# 1. Start the backend server
 cd server
 npm install
 npm start
 
-# 2. Web App (runs on http://localhost:5173)
+# 2. Start the web client
 cd ../chat-app
 npm install
 npm run dev
 
-# 3. Mobile App (Expo)
+# 3. Start the mobile client
 cd ../mobile
 npm install
 npx expo start
 ```
 
-> **Note:** Native Android WebRTC voice (`react-native-webrtc`) requires a native build (`npx expo run:android` or EAS Build APK) rather than standard Expo Go. For cloud deployment instructions on Neon, Render, and Vercel, see [`DEPLOY.md`](./DEPLOY.md).
+> **Note:** Live native Android WebRTC voice calls require a native APK build rather than standard Expo Go.

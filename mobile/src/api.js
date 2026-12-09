@@ -8,7 +8,7 @@ export function getDefaultApiUrl() {
   if (process.env.EXPO_PUBLIC_API_URL) {
     return process.env.EXPO_PUBLIC_API_URL;
   }
-  return 'https://chattingo-gb2d.onrender.com';
+  return 'http://localhost:4000';
 }
 
 export async function loadSession() {
