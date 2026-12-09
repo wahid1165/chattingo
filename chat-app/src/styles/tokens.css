@@ -1,0 +1,129 @@
+/* ==========================================================================
+   Relay — Warm Studio Tokens (Dark default + Light warm paper)
+   4px spacing grid · Warm neutral ramp · Single ember accent (#e87b35)
+   ========================================================================== */
+
+:root {
+  /* Fonts */
+  --font-sans: 'Instrument Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* 4px Spacing Scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* Radii (nested: inner = outer - padding, >= 4px) */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 999px;
+
+  /* Warm Dark Neutral Ramp */
+  --bg-deep: #12110f;
+  --bg-base: #161513;
+  --bg-card: #1c1a18;
+  --bg-raised: #262421;
+  --bg-elevated: #2e2b27;
+  --hairline: rgba(239, 233, 222, 0.08);
+  --hairline-strong: rgba(239, 233, 222, 0.14);
+
+  --ink-primary: #efe9de;
+  --ink-secondary: #aaa398;
+  --ink-muted: #8a847a;
+
+  /* Single Accent (Ember) */
+  --accent: #e87b35;
+  --accent-hover: #f08946;
+  --accent-ink: #12110f;
+  --accent-soft: rgba(232, 123, 53, 0.14);
+  --accent-text: #f39a5f;
+
+  /* Semantic */
+  --positive: #4cc38a;
+  --positive-soft: rgba(76, 195, 138, 0.14);
+  --negative: #e5484d;
+  --negative-soft: rgba(229, 72, 77, 0.14);
+
+  /* Depth & Scrim (dark interfaces need 60-75% scrim, top edge highlight) */
+  --scrim: rgba(10, 9, 8, 0.68);
+  --top-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --shadow-float: 0 16px 36px rgba(0, 0, 0, 0.48), 0 4px 12px rgba(0, 0, 0, 0.32);
+  --shadow-lifted: 0 24px 40px rgba(0, 0, 0, 0.6), 0 8px 14px rgba(0, 0, 0, 0.4);
+
+  /* Motion Curves & Durations (ux-motion #5, #8, #18) */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --ease-zoom: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --dur-micro: 120ms;
+  --dur-fast: 160ms;
+  --dur-ui: 240ms;
+  --dur-close: 120ms;
+  --dur-panel: 340ms;
+  --dur-zoom: 420ms;
+}
+
+[data-theme='light'] {
+  --bg-deep: #efe9df;
+  --bg-base: #f7f4ee;
+  --bg-card: #fdfbf7;
+  --bg-raised: #ebe4d8;
+  --bg-elevated: #ffffff;
+  --hairline: rgba(31, 27, 22, 0.08);
+  --hairline-strong: rgba(31, 27, 22, 0.15);
+
+  --ink-primary: #1f1b16;
+  --ink-secondary: #5e554a;
+  --ink-muted: #7b7266;
+
+  --accent: #cf621d;
+  --accent-hover: #b85314;
+  --accent-ink: #fdfbf7;
+  --accent-soft: rgba(207, 98, 29, 0.12);
+  --accent-text: #b45114;
+
+  --positive: #16a34a;
+  --positive-soft: rgba(22, 163, 74, 0.12);
+  --negative: #dc2626;
+  --negative-soft: rgba(220, 38, 38, 0.12);
+
+  /* Light interface scrim: 32% Material standard */
+  --scrim: rgba(18, 16, 14, 0.32);
+  --top-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  --shadow-float: 0 14px 32px rgba(31, 27, 22, 0.12), 0 4px 10px rgba(31, 27, 22, 0.08);
+  --shadow-lifted: 0 22px 38px rgba(31, 27, 22, 0.18), 0 8px 14px rgba(31, 27, 22, 0.1);
+}
+
+/* Respect reduced motion globally AND via optional app toggle */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-micro: 1ms;
+    --dur-fast: 1ms;
+    --dur-ui: 1ms;
+    --dur-close: 1ms;
+    --dur-panel: 1ms;
+    --dur-zoom: 120ms;
+    --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
+[data-reduced-motion='true'] {
+  --dur-micro: 1ms;
+  --dur-fast: 1ms;
+  --dur-ui: 1ms;
+  --dur-close: 1ms;
+  --dur-panel: 1ms;
+  --dur-zoom: 120ms;
+  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+}

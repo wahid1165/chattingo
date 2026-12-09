@@ -1,0 +1,875 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { io } from 'socket.io-client';
+import { Hash, Menu, Pin, Users } from 'lucide-react';
+import AuthGate from './components/AuthGate.jsx';
+import WelcomeSplash from './components/WelcomeSplash.jsx';
+import ServerRail from './components/ServerRail.jsx';
+import Sidebar from './components/Sidebar.jsx';
+import MessageStream from './components/MessageStream.jsx';
+import MemberList from './components/MemberList.jsx';
+import AdvancedHoverMenu from './components/AdvancedHoverMenu.jsx';
+import ToastStack from './components/ToastStack.jsx';
+import OdometerNumber from './components/OdometerNumber.jsx';
+import { Tooltip, TooltipProvider } from './components/Tooltip.jsx';
+import {
+  BottomSheet,
+  CommandPalette,
+  CreateServerModal,
+  DeleteConfirmModal,
+  InviteModal,
+  NewChannelModal,
+  SharedLightbox,
+} from './components/Overlays.jsx';
+import { MEDIA_ASSETS } from './data/mockChat.js';
+import {
+  API_URL,
+  apiCreateChannel,
+  apiCreateServer,
+  apiDeleteChannel,
+  apiDeleteServer,
+  apiDeleteUser,
+  apiLogout,
+  apiTogglePinChannel,
+  fetchBootstrap,
+  getStoredToken,
+  setStoredToken,
+} from './utils/api.js';
+import { createVoiceManager } from './utils/webrtc.js';
+
+const STATUS_CYCLE = ['online', 'away', 'offline'];
+
+export default function App() {
+  const [theme, setTheme] = useState('dark');
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [compactMode, setCompactMode] = useState(false);
+
+  const [token, setToken] = useState(() => getStoredToken());
+  const [currentUser, setCurrentUser] = useState(null);
+  const [booting, setBooting] = useState(() => Boolean(getStoredToken()));
+  const [showWelcome, setShowWelcome] = useState(false);
+  const [dbMode, setDbMode] = useState('memory');
+
+  const [usersMap, setUsersMap] = useState({});
+  const [servers, setServers] = useState([]);
+  const [channels, setChannels] = useState([]);
+  const [messagesMap, setMessagesMap] = useState({});
+  const [voiceRooms, setVoiceRooms] = useState({});
+
+  const [activeServerId, setActiveServerId] = useState('');
+  const [activeChannelId, setActiveChannelId] = useState('');
+  const [activeVoiceId, setActiveVoiceId] = useState(null);
+
+  const [userStatus, setUserStatus] = useState('online');
+  const [muted, setMuted] = useState(false);
+  const [deafened, setDeafened] = useState(false);
+
+  const [membersOpen, setMembersOpen] = useState(
+    () => typeof window === 'undefined' || window.innerWidth >= 960
+  );
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [createServerOpen, setCreateServerOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [newChannelOpen, setNewChannelOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [lightbox, setLightbox] = useState(null);
+
+  const [replyTarget, setReplyTarget] = useState(null);
+  const [typingByChannel, setTypingByChannel] = useState({});
+  const [toasts, setToasts] = useState([]);
+  const [announcement, setAnnouncement] = useState('');
+
+  const pinBadgeRef = useRef(null);
+  const socketRef = useRef(null);
+  const voiceRef = useRef(null);
+  const activeChannelRef = useRef(activeChannelId);
+  const currentUserRef = useRef(currentUser);
+
+  useEffect(() => {
+    activeChannelRef.current = activeChannelId;
+  }, [activeChannelId]);
+
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.dataset.reducedMotion = reducedMotion ? 'true' : 'false';
+  }, [reducedMotion]);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      } else if (e.key === 'Escape') {
+        setPaletteOpen(false);
+        setMobileNavOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const pushToast = useCallback((toast) => {
+    const id = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [{ id, expiresAt: Date.now() + 5000, ...toast }, ...prev]);
+  }, []);
+
+  const dismissToast = useCallback((id) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // Load workspace bootstrap + connect Socket.IO + WebRTC voice manager
+  useEffect(() => {
+    if (!token) {
+      setBooting(false);
+      return;
+    }
+
+    let cancelled = false;
+    setBooting(true);
+
+    fetchBootstrap(token)
+      .then((data) => {
+        if (cancelled) return;
+        setCurrentUser(data.me);
+        setDbMode(data.dbMode || 'memory');
+        setUsersMap(data.users || {});
+        setServers(data.servers || []);
+        setChannels(data.channels || []);
+        setMessagesMap(data.messagesMap || {});
+        setVoiceRooms(data.voiceRooms || {});
+
+        const firstSrv = data.servers?.[0]?.id || 'home';
+        const firstCh =
+          data.channels?.find((c) => c.serverId === firstSrv && c.kind !== 'voice')?.id ||
+          data.channels?.[0]?.id ||
+          '';
+        setActiveServerId(firstSrv);
+        setActiveChannelId(firstCh);
+        setBooting(false);
+
+        const socket = io(API_URL, { auth: { token } });
+        socketRef.current = socket;
+
+        const voiceMgr = createVoiceManager(socket, {
+          onStatusToast: pushToast,
+        });
+        voiceRef.current = voiceMgr;
+
+        socket.on('message:new', (msg) => {
+          setMessagesMap((prev) => {
+            const list = prev[msg.channelId] || [];
+            if (list.some((m) => m.id === msg.id)) return prev;
+            return {
+              ...prev,
+              [msg.channelId]: [
+                ...list,
+                { ...msg, justAdded: true },
+              ],
+            };
+          });
+          if (msg.channelId !== activeChannelRef.current) {
+            setChannels((prev) =>
+              prev.map((c) =>
+                c.id === msg.channelId ? { ...c, unread: (c.unread || 0) + 1 } : c
+              )
+            );
+          }
+        });
+
+        socket.on('message:deleted', ({ id, channelId }) => {
+          setMessagesMap((prev) => ({
+            ...prev,
+            [channelId]: (prev[channelId] || []).filter((m) => m.id !== id),
+          }));
+        });
+
+        socket.on('message:reacted', ({ id, channelId, reactions }) => {
+          setMessagesMap((prev) => ({
+            ...prev,
+            [channelId]: (prev[channelId] || []).map((m) =>
+              m.id === id ? { ...m, reactions } : m
+            ),
+          }));
+        });
+
+        socket.on('message:pinned', ({ id, channelId, pinned }) => {
+          setMessagesMap((prev) => ({
+            ...prev,
+            [channelId]: (prev[channelId] || []).map((m) =>
+              m.id === id ? { ...m, pinned } : m
+            ),
+          }));
+        });
+
+        socket.on('server:created', ({ server, channels: newChs, initialMessages }) => {
+          setServers((prev) =>
+            prev.some((s) => s.id === server.id) ? prev : [...prev, server]
+          );
+          setChannels((prev) => {
+            const existingIds = new Set(prev.map((c) => c.id));
+            return [...prev, ...newChs.filter((c) => !existingIds.has(c.id))];
+          });
+          if (initialMessages) {
+            setMessagesMap((prev) => ({ ...initialMessages, ...prev }));
+          }
+        });
+
+        socket.on('server:deleted', ({ serverId }) => {
+          setServers((prev) => prev.filter((s) => s.id !== serverId));
+          setChannels((prev) => prev.filter((c) => c.serverId !== serverId));
+        });
+
+        socket.on('channel:created', (ch) => {
+          setChannels((prev) => (prev.some((c) => c.id === ch.id) ? prev : [...prev, ch]));
+          if (ch.kind !== 'voice') {
+            setMessagesMap((prev) => ({ ...prev, [ch.id]: prev[ch.id] || [] }));
+          }
+        });
+
+        socket.on('channel:deleted', ({ channelId }) => {
+          setChannels((prev) => prev.filter((c) => c.id !== channelId));
+        });
+
+        socket.on('channel:pinned', ({ id, pinned }) => {
+          setChannels((prev) =>
+            prev.map((c) => (c.id === id ? { ...c, pinned } : c))
+          );
+        });
+
+        socket.on('user:joined', (user) => {
+          setUsersMap((prev) => ({ ...prev, [user.id]: user }));
+        });
+
+        socket.on('user:status', ({ userId, status }) => {
+          setUsersMap((prev) =>
+            prev[userId] ? { ...prev, [userId]: { ...prev[userId], status } } : prev
+          );
+        });
+
+        socket.on('user:deleted', ({ userId }) => {
+          setUsersMap((prev) => {
+            const next = { ...prev };
+            delete next[userId];
+            return next;
+          });
+          setMessagesMap((prev) => {
+            const next = {};
+            Object.entries(prev).forEach(([cid, list]) => {
+              next[cid] = list.filter((m) => m.senderId !== userId);
+            });
+            return next;
+          });
+        });
+
+        socket.on('session:revoked', () => {
+          voiceRef.current?.leaveRoom();
+          socketRef.current?.disconnect();
+          setStoredToken('');
+          setToken('');
+          setCurrentUser(null);
+          setActiveVoiceId(null);
+          pushToast({ title: 'Account deleted', tone: 'neutral' });
+        });
+
+        socket.on('typing:update', ({ channelId, userId, name, isTyping }) => {
+          if (userId === currentUserRef.current?.id) return;
+          setTypingByChannel((prev) => ({
+            ...prev,
+            [channelId]: isTyping ? name : null,
+          }));
+        });
+
+        socket.on('voice:rooms', (rooms) => {
+          setVoiceRooms(rooms || {});
+        });
+
+        socket.on('voice:peers', ({ peers }) => {
+          voiceMgr.handlePeersList(peers || []);
+        });
+
+        socket.on('voice:signal', (payload) => {
+          voiceMgr.handleSignal(payload);
+        });
+
+        socket.on('voice:peer-left', ({ socketId }) => {
+          voiceMgr.handlePeerLeft(socketId);
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setStoredToken('');
+        setToken('');
+        setCurrentUser(null);
+        setBooting(false);
+      });
+
+    return () => {
+      cancelled = true;
+      voiceRef.current?.leaveRoom();
+      socketRef.current?.disconnect();
+      socketRef.current = null;
+      voiceRef.current = null;
+    };
+  }, [token, pushToast]);
+
+  const handleAuthenticated = ({ token: nextToken }) => {
+    setShowWelcome(true);
+    setStoredToken(nextToken);
+    setToken(nextToken);
+  };
+
+  const handleSignOut = async () => {
+    try {
+      if (token) await apiLogout();
+    } catch {
+      // Proceed with local logout even if server is unreachable
+    }
+    voiceRef.current?.leaveRoom();
+    socketRef.current?.disconnect();
+    setStoredToken('');
+    setToken('');
+    setCurrentUser(null);
+    setActiveVoiceId(null);
+  };
+
+  if (!token || (!booting && !currentUser)) {
+    return (
+      <>
+        <AuthGate onAuthenticated={handleAuthenticated} />
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
+  if (booting) {
+    return (
+      <div className="auth-shell">
+        <div className="boot-pill">
+          <span className="mini-spinner" />
+          <span>Connecting to Chattingo</span>
+        </div>
+      </div>
+    );
+  }
+
+  const activeServer =
+    activeServerId === 'home'
+      ? null
+      : servers.find((s) => s.id === activeServerId) || servers[0];
+
+  const serverChannels = channels.filter((c) => c.serverId === activeServerId);
+  const activeChannel =
+    channels.find((c) => c.id === activeChannelId) ||
+    serverChannels.find((c) => c.kind !== 'voice') ||
+    channels[0] || {
+      id: 'empty',
+      name: 'general',
+      kind: 'text',
+      description: 'Select or create a channel',
+    };
+
+  const activeMessages = messagesMap[activeChannel.id] || [];
+  const pinnedCount = activeMessages.filter((m) => m.pinned).length;
+
+  const handleSelectChannel = (channelId) => {
+    setMobileNavOpen(false);
+    setReplyTarget(null);
+    const nextCh = channels.find((c) => c.id === channelId);
+    if (!nextCh) return;
+    setActiveServerId(nextCh.serverId);
+    setActiveChannelId(channelId);
+    setChannels((prev) =>
+      prev.map((c) => (c.id === channelId ? { ...c, unread: 0 } : c))
+    );
+  };
+
+  const handleSelectServer = (serverId) => {
+    setActiveServerId(serverId);
+    const firstText = channels.find(
+      (c) => c.serverId === serverId && c.kind !== 'voice'
+    );
+    if (firstText) handleSelectChannel(firstText.id);
+  };
+
+  const handleCreateServer = async ({ name, initials, color, template }) => {
+    try {
+      const created = await apiCreateServer({ name, initials, color, template });
+      setServers((prev) =>
+        prev.some((s) => s.id === created.server.id) ? prev : [...prev, created.server]
+      );
+      setChannels((prev) => {
+        const ids = new Set(prev.map((c) => c.id));
+        return [...prev, ...created.channels.filter((c) => !ids.has(c.id))];
+      });
+      setMessagesMap((prev) => ({ ...created.initialMessages, ...prev }));
+      setActiveServerId(created.server.id);
+      setActiveChannelId(created.channels[0].id);
+      pushToast({
+        title: `Created server ${name}`,
+        detail: 'Synced to all connected users',
+        tone: 'positive',
+      });
+    } catch (err) {
+      pushToast({ title: err.message, tone: 'neutral' });
+    }
+  };
+
+  const handleCreateChannel = async (slug, kind) => {
+    try {
+      const targetServerId = activeServerId === 'home' ? servers[0]?.id : activeServerId;
+      if (!targetServerId) return;
+      const ch = await apiCreateChannel({
+        serverId: targetServerId,
+        name: slug,
+        kind,
+        description: `${kind === 'voice' ? 'Voice room' : 'Channel'} in ${activeServer?.name || 'server'}`,
+      });
+      setChannels((prev) => (prev.some((c) => c.id === ch.id) ? prev : [...prev, ch]));
+      if (ch.kind === 'text') {
+        setMessagesMap((prev) => ({ ...prev, [ch.id]: prev[ch.id] || [] }));
+        setActiveChannelId(ch.id);
+      }
+      pushToast({
+        title: kind === 'text' ? `Created #${slug}` : `Created voice room ${slug}`,
+        tone: 'positive',
+      });
+    } catch (err) {
+      pushToast({ title: err.message, tone: 'neutral' });
+    }
+  };
+
+  const handleConfirmDelete = async (target) => {
+    try {
+      if (target.type === 'channel') {
+        await apiDeleteChannel(target.item.id);
+        const remaining = channels.filter((c) => c.id !== target.item.id);
+        setChannels(remaining);
+        if (activeChannelId === target.item.id) {
+          const fallback = remaining.find((c) => c.kind !== 'voice');
+          if (fallback) handleSelectChannel(fallback.id);
+        }
+        pushToast({ title: `Deleted #${target.item.name}`, tone: 'neutral' });
+      } else if (target.type === 'server') {
+        await apiDeleteServer(target.item.id);
+        const remServers = servers.filter((s) => s.id !== target.item.id);
+        const remChannels = channels.filter((c) => c.serverId !== target.item.id);
+        setServers(remServers);
+        setChannels(remChannels);
+        if (activeServerId === target.item.id && remServers[0]) {
+          setActiveServerId(remServers[0].id);
+          const ch = remChannels.find((c) => c.serverId === remServers[0].id && c.kind !== 'voice');
+          if (ch) setActiveChannelId(ch.id);
+        }
+        pushToast({ title: `Deleted server ${target.item.name}`, tone: 'neutral' });
+      } else if (target.type === 'user') {
+        await apiDeleteUser(target.item.id);
+        if (target.item.id === currentUser?.id) {
+          voiceRef.current?.leaveRoom();
+          socketRef.current?.disconnect();
+          setStoredToken('');
+          setToken('');
+          setCurrentUser(null);
+          setActiveVoiceId(null);
+        }
+        pushToast({ title: `Deleted user ${target.item.name}`, tone: 'neutral' });
+      }
+    } catch (err) {
+      pushToast({ title: err.message, tone: 'neutral' });
+    }
+  };
+
+  const handleTogglePinChannel = async (channelId) => {
+    try {
+      await apiTogglePinChannel(channelId);
+    } catch {
+      // Handled by socket event
+    }
+  };
+
+  const handleReorderPinned = (channelId, targetPinnedIndex) => {
+    setChannels((prev) => {
+      const pinned = prev.filter(
+        (c) => c.serverId === activeServerId && c.kind === 'text' && c.pinned
+      );
+      const others = prev.filter(
+        (c) => !(c.serverId === activeServerId && c.kind === 'text' && c.pinned)
+      );
+      const fromIdx = pinned.findIndex((c) => c.id === channelId);
+      if (fromIdx < 0 || targetPinnedIndex < 0 || targetPinnedIndex >= pinned.length) {
+        return prev;
+      }
+      const nextPinned = pinned.slice();
+      const [moved] = nextPinned.splice(fromIdx, 1);
+      nextPinned.splice(targetPinnedIndex, 0, moved);
+      return [...nextPinned, ...others];
+    });
+  };
+
+  const handleToggleVoice = async (voiceId) => {
+    const vc = channels.find((c) => c.id === voiceId);
+    if (activeVoiceId === voiceId) {
+      voiceRef.current?.leaveRoom();
+      setActiveVoiceId(null);
+      pushToast({ title: `Left ${vc?.name || 'voice'}`, tone: 'neutral' });
+    } else {
+      await voiceRef.current?.joinRoom(voiceId, muted);
+      setActiveVoiceId(voiceId);
+      pushToast({
+        title: `Connected to ${vc?.name || 'voice'}`,
+        detail: 'WebRTC audio channel active',
+        tone: 'positive',
+      });
+    }
+  };
+
+  const handleSendMessage = (text, stagedFile) => {
+    if (!socketRef.current || !activeChannel.id) return;
+    socketRef.current.emit(
+      'message:send',
+      {
+        channelId: activeChannel.id,
+        text: text || 'Shared studio layout reference.',
+        replyTo: replyTarget
+          ? {
+              author: usersMap[replyTarget.senderId]?.name || 'Member',
+              text: replyTarget.text,
+            }
+          : undefined,
+        attachment: stagedFile
+          ? {
+              id: `att-${Date.now()}`,
+              title: stagedFile,
+              caption: 'Attached from workspace',
+              src: MEDIA_ASSETS.studioDesk,
+              kind: 'image',
+            }
+          : undefined,
+      },
+      (ack) => {
+        if (ack && !ack.ok && ack.error) {
+          pushToast({ title: ack.error, tone: 'neutral' });
+        }
+      }
+    );
+    setReplyTarget(null);
+  };
+
+  const handleToggleReaction = (msgId, key) => {
+    const msg = activeMessages.find((m) => m.id === msgId);
+    const existing = msg?.reactions?.find((r) => r.key === key);
+    const delta = existing?.active ? -1 : 1;
+
+    // Optimistic local toggle for active flag
+    setMessagesMap((prev) => ({
+      ...prev,
+      [activeChannel.id]: (prev[activeChannel.id] || []).map((m) => {
+        if (m.id !== msgId) return m;
+        if (existing) {
+          const nextCount = existing.count + delta;
+          return {
+            ...m,
+            reactions:
+              nextCount <= 0
+                ? m.reactions.filter((r) => r.key !== key)
+                : m.reactions.map((r) =>
+                    r.key === key ? { ...r, active: !existing.active, count: nextCount } : r
+                  ),
+          };
+        }
+        return {
+          ...m,
+          reactions: [...(m.reactions || []), { key, label: key, count: 1, active: true }],
+        };
+      }),
+    }));
+
+    socketRef.current?.emit('message:react', {
+      messageId: msgId,
+      key,
+      label: key,
+      delta,
+    });
+  };
+
+  const handleTogglePinMessage = (msgId) => {
+    socketRef.current?.emit('message:pin', { messageId: msgId });
+    setAnnouncement('Updated pinned message');
+  };
+
+  const handleDeleteMessage = (msg) => {
+    socketRef.current?.emit('message:delete', { messageId: msg.id }, (ack) => {
+      if (ack && !ack.ok) {
+        pushToast({ title: ack.error || 'Cannot delete message', tone: 'neutral' });
+        return;
+      }
+      pushToast({
+        title: 'Message deleted',
+        detail: 'Removed for everyone',
+        tone: 'neutral',
+        undoLabel: 'Undo',
+        onUndo: () => {
+          socketRef.current?.emit('message:restore', { msg });
+        },
+      });
+    });
+  };
+
+  return (
+    <TooltipProvider>
+      <div className={`app-shell ${compactMode ? 'is-compact' : ''}`}>
+        <div className="sr-only" aria-live="polite">
+          {announcement}
+        </div>
+
+        {mobileNavOpen && (
+          <div className="mobile-nav-scrim" onClick={() => setMobileNavOpen(false)} />
+        )}
+
+        <div className={`left-cluster ${mobileNavOpen ? 'is-mobile-open' : ''}`}>
+          <ServerRail
+            servers={servers}
+            channels={channels}
+            activeServerId={activeServerId}
+            onSelectServer={handleSelectServer}
+            onOpenCreateServer={() => setCreateServerOpen(true)}
+          />
+
+          <Sidebar
+            currentUser={currentUser}
+            usersMap={usersMap}
+            activeServer={activeServer}
+            channels={serverChannels}
+            activeChannelId={activeChannel.id}
+            activeVoiceId={activeVoiceId}
+            voiceRooms={voiceRooms}
+            userStatus={userStatus}
+            muted={muted}
+            deafened={deafened}
+            reducedMotion={reducedMotion}
+            isMobileOpen={mobileNavOpen}
+            onSelectChannel={handleSelectChannel}
+            onToggleVoice={handleToggleVoice}
+            onReorderPinned={handleReorderPinned}
+            onTogglePinChannel={handleTogglePinChannel}
+            onDeleteChannelPrompt={(ch) => setDeleteTarget({ type: 'channel', item: ch })}
+            onDeleteServerPrompt={(srv) => setDeleteTarget({ type: 'server', item: srv })}
+            onOpenNewChannel={() => setNewChannelOpen(true)}
+            onOpenInvite={() => setInviteOpen(true)}
+            onOpenSearch={() => setPaletteOpen(true)}
+            onCycleUserStatus={() => {
+              const next =
+                STATUS_CYCLE[(STATUS_CYCLE.indexOf(userStatus) + 1) % STATUS_CYCLE.length];
+              setUserStatus(next);
+              socketRef.current?.emit('status:change', { status: next });
+            }}
+            onToggleMuted={() => {
+              const next = !muted;
+              setMuted(next);
+              voiceRef.current?.setMuted(next);
+            }}
+            onToggleDeafened={() => {
+              const next = !deafened;
+              setDeafened(next);
+              voiceRef.current?.setDeafened(next);
+            }}
+            onSignOut={handleSignOut}
+          />
+        </div>
+
+        <main className="main-pane">
+          <header className="topbar">
+            <div className="topbar-left">
+              <button
+                type="button"
+                className="mobile-menu-btn icon-btn-sm"
+                onClick={() => setMobileNavOpen(true)}
+                aria-label="Open navigation"
+              >
+                <Menu size={18} strokeWidth={1.5} />
+              </button>
+
+              <div className="channel-title-lockup">
+                <Hash size={18} strokeWidth={1.5} className="channel-hash" />
+                <h1 className="channel-heading">{activeChannel.name}</h1>
+                <span className="channel-topic">{activeChannel.description}</span>
+              </div>
+            </div>
+
+            <div className="topbar-right">
+              <div
+                ref={pinBadgeRef}
+                className="pinned-counter-pill"
+                title="Pinned messages in channel"
+              >
+                <Pin size={14} strokeWidth={1.5} />
+                <OdometerNumber value={pinnedCount} />
+              </div>
+
+              <AdvancedHoverMenu
+                channel={activeChannel}
+                server={activeServer}
+                usersMap={usersMap}
+                messages={activeMessages}
+                theme={theme}
+                reducedMotion={reducedMotion}
+                compactMode={compactMode}
+                dbMode={dbMode}
+                onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+                onToggleReducedMotion={() => setReducedMotion((v) => !v)}
+                onToggleCompactMode={() => setCompactMode((v) => !v)}
+                onOpenSheet={() => setSheetOpen(true)}
+                onOpenNewChannel={() => setNewChannelOpen(true)}
+                onOpenInvite={() => setInviteOpen(true)}
+                onDeleteChannel={(ch) => setDeleteTarget({ type: 'channel', item: ch })}
+                onDeleteServer={(srv) => setDeleteTarget({ type: 'server', item: srv })}
+                onDeleteAccount={() => setDeleteTarget({ type: 'user', item: currentUser })}
+                onSignOut={handleSignOut}
+                onToast={pushToast}
+              />
+
+              <Tooltip label={membersOpen ? 'Hide members' : 'Show members'}>
+                <button
+                  type="button"
+                  className={`icon-btn-sm press-squash ${membersOpen ? 'is-toggled' : ''}`}
+                  onClick={() => setMembersOpen((v) => !v)}
+                  aria-pressed={membersOpen}
+                  aria-label="Toggle member list"
+                >
+                  <Users size={16} strokeWidth={1.5} />
+                </button>
+              </Tooltip>
+            </div>
+          </header>
+
+          <div className="workspace-body">
+            <MessageStream
+              channel={activeChannel}
+              currentUserId={currentUser.id}
+              usersMap={usersMap}
+              messages={activeMessages}
+              loading={false}
+              typingAuthor={typingByChannel[activeChannel.id] || null}
+              replyTarget={replyTarget}
+              pinBadgeEl={pinBadgeRef.current}
+              onClearReply={() => setReplyTarget(null)}
+              onSetReply={setReplyTarget}
+              onSendMessage={handleSendMessage}
+              onTypingChange={(isTyping) =>
+                socketRef.current?.emit(isTyping ? 'typing:start' : 'typing:stop', {
+                  channelId: activeChannel.id,
+                })
+              }
+              onToggleReaction={handleToggleReaction}
+              onTogglePinMessage={handleTogglePinMessage}
+              onDeleteMessage={handleDeleteMessage}
+              onOpenLightbox={(attachment, sourceEl) =>
+                setLightbox({
+                  attachment,
+                  sourceRect: sourceEl.getBoundingClientRect(),
+                })
+              }
+            />
+
+            {membersOpen && (
+              <MemberList
+                usersMap={usersMap}
+                memberIds={Object.keys(usersMap)}
+                currentUserId={currentUser.id}
+                onDeleteUserPrompt={(user) => setDeleteTarget({ type: 'user', item: user })}
+              />
+            )}
+          </div>
+        </main>
+
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+        <SharedLightbox lightbox={lightbox} onClose={() => setLightbox(null)} />
+        {showWelcome && currentUser && (
+          <WelcomeSplash
+            userName={currentUser.name}
+            onDone={() => setShowWelcome(false)}
+          />
+        )}
+
+        <CommandPalette
+          open={paletteOpen}
+          channels={channels}
+          messagesMap={messagesMap}
+          onSelectChannel={handleSelectChannel}
+          onClose={() => setPaletteOpen(false)}
+        />
+
+        <CreateServerModal
+          open={createServerOpen}
+          onClose={() => setCreateServerOpen(false)}
+          onCreateServer={handleCreateServer}
+        />
+
+        <InviteModal
+          open={inviteOpen}
+          onClose={() => setInviteOpen(false)}
+          onInviteSuccess={(name, phone) =>
+            pushToast({
+              title: `Invited ${name}`,
+              detail: `Share ${window.location.origin} (${phone})`,
+              tone: 'positive',
+            })
+          }
+        />
+
+        <NewChannelModal
+          open={newChannelOpen}
+          onClose={() => setNewChannelOpen(false)}
+          onCreate={handleCreateChannel}
+        />
+
+        <DeleteConfirmModal
+          target={deleteTarget}
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={handleConfirmDelete}
+        />
+
+        <BottomSheet
+          open={sheetOpen}
+          title="Quick motion & theme"
+          onClose={() => setSheetOpen(false)}
+        >
+          <p className="sheet-intro">
+            Drag the top handle downward past 25% height or flick fast to dismiss.
+          </p>
+          <div className="sheet-controls">
+            <div className="setting-row">
+              <span>Theme ({theme})</span>
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+              >
+                Switch to {theme === 'dark' ? 'light' : 'dark'}
+              </button>
+            </div>
+            <div className="setting-row">
+              <span>Reduced motion</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={reducedMotion}
+                className={`bouncy-switch ${reducedMotion ? 'is-on' : ''}`}
+                onClick={() => setReducedMotion((v) => !v)}
+              >
+                <span className="switch-thumb" />
+              </button>
+            </div>
+          </div>
+        </BottomSheet>
+      </div>
+    </TooltipProvider>
+  );
+}
