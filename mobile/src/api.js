@@ -17,10 +17,20 @@ export async function loadSession() {
     AsyncStorage.getItem(URL_KEY),
     AsyncStorage.getItem(PREFS_KEY),
   ]);
-  let prefs = { theme: 'dark', lobbyTheme: 'studio', reducedMotion: false, compactMode: false };
+  let prefs = {
+    theme: 'dark',
+    lobbyTheme: 'midnight',
+    lobbyThemeExplicit: false,
+    reducedMotion: false,
+    compactMode: false,
+  };
   if (rawPrefs) {
     try {
-      prefs = { ...prefs, ...JSON.parse(rawPrefs) };
+      const parsed = JSON.parse(rawPrefs);
+      prefs = { ...prefs, ...parsed };
+      if (!parsed.lobbyThemeExplicit && prefs.lobbyTheme === 'studio') {
+        prefs.lobbyTheme = 'midnight';
+      }
     } catch {
       // ignore corrupted prefs
     }
@@ -40,8 +50,22 @@ export async function loadSession() {
   };
 }
 
-export async function savePrefs(prefs) {
-  await AsyncStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+export async function savePrefs(prefs, userId) {
+  const payload = JSON.stringify(prefs);
+  await AsyncStorage.setItem(PREFS_KEY, payload);
+  if (userId) {
+    await AsyncStorage.setItem(`${PREFS_KEY}_${userId}`, payload);
+  }
+}
+
+export async function loadUserPrefs(userId) {
+  if (!userId) return null;
+  try {
+    const raw = await AsyncStorage.getItem(`${PREFS_KEY}_${userId}`);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function saveToken(token) {

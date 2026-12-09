@@ -192,14 +192,21 @@ assert.equal(delDmOther.status, 403, 'Non-participant must not delete Alice-Bob 
 sockGuest.disconnect();
 console.log('✓ 10 DM privacy isolation: third party blocked from viewing/sending/deleting private DM');
 
-// 8. Profile update & Friend request flow
+// 8. Profile update, theme persistence & Friend request flow
+const bootDefault = await api('/api/bootstrap', { token: tokenA });
+assert.equal(bootDefault.data.me.lobbyTheme, 'midnight');
 const profRes = await api('/api/users/me', {
   method: 'PATCH',
   token: tokenA,
-  body: { tone: '#4cc38a', avatarIcon: '🐺', bio: 'Verified tester bio' },
+  body: { tone: '#4cc38a', avatarIcon: '🐺', bio: 'Verified tester bio', theme: 'light', lobbyTheme: 'ember-grid' },
 });
 assert.equal(profRes.status, 200);
 assert.equal(profRes.data.user.avatarIcon, '🐺');
+assert.equal(profRes.data.user.theme, 'light');
+assert.equal(profRes.data.user.lobbyTheme, 'ember-grid');
+const bootUpdated = await api('/api/bootstrap', { token: tokenA });
+assert.equal(bootUpdated.data.me.theme, 'light');
+assert.equal(bootUpdated.data.me.lobbyTheme, 'ember-grid');
 
 const frRes = await api('/api/friends/request', {
   method: 'POST',

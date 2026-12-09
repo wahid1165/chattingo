@@ -445,7 +445,7 @@ export default function SettingsModal({
                 )}
 
                 <Text style={[styles.groupTitle, { color: colors.inkMuted, marginTop: 4 }]}>
-                  LOBBY BACKGROUND THEME
+                  LOBBY BACKGROUND THEME · SAVED PER USER
                 </Text>
                 <View style={styles.lobbyWrap}>
                   {LOBBY_THEMES.map((lt) => {

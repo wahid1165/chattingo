@@ -38,18 +38,22 @@ import {
   apiTogglePinChannel,
   apiUpdateProfile,
   fetchBootstrap,
+  getStoredPrefs,
   getStoredToken,
+  saveStoredPrefs,
   setStoredToken,
 } from './utils/api.js';
+import { LOBBY_THEMES } from './data/customization.js';
 import { createVoiceManager } from './utils/webrtc.js';
 
 const STATUS_CYCLE = ['online', 'away', 'offline'];
 
 export default function App() {
-  const [theme, setTheme] = useState('dark');
-  const [lobbyTheme, setLobbyTheme] = useState('studio');
-  const [reducedMotion, setReducedMotion] = useState(false);
-  const [compactMode, setCompactMode] = useState(false);
+  const initialPrefs = getStoredPrefs();
+  const [theme, setTheme] = useState(initialPrefs.theme);
+  const [lobbyTheme, setLobbyTheme] = useState(initialPrefs.lobbyTheme);
+  const [reducedMotion, setReducedMotion] = useState(initialPrefs.reducedMotion);
+  const [compactMode, setCompactMode] = useState(initialPrefs.compactMode);
 
   const [token, setToken] = useState(() => getStoredToken());
   const [currentUser, setCurrentUser] = useState(null);
@@ -135,6 +139,45 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  const updateAppearancePrefs = useCallback(
+    (patch, toastTitle) => {
+      const nextTheme = patch.theme ?? theme;
+      const nextLobby = patch.lobbyTheme ?? lobbyTheme;
+      const nextMotion = patch.reducedMotion ?? reducedMotion;
+      const nextCompact = patch.compactMode ?? compactMode;
+      if (patch.theme !== undefined) setTheme(patch.theme);
+      if (patch.lobbyTheme !== undefined) setLobbyTheme(patch.lobbyTheme);
+      if (patch.reducedMotion !== undefined) setReducedMotion(patch.reducedMotion);
+      if (patch.compactMode !== undefined) setCompactMode(patch.compactMode);
+
+      const uid = currentUserRef.current?.id;
+      saveStoredPrefs(uid, {
+        theme: nextTheme,
+        lobbyTheme: nextLobby,
+        reducedMotion: nextMotion,
+        compactMode: nextCompact,
+      });
+
+      if (uid && (patch.theme !== undefined || patch.lobbyTheme !== undefined)) {
+        apiUpdateProfile({ theme: nextTheme, lobbyTheme: nextLobby })
+          .then(({ user }) => {
+            setCurrentUser((prev) => (prev ? { ...prev, ...user } : prev));
+            setUsersMap((prev) => (user ? { ...prev, [user.id]: user } : prev));
+          })
+          .catch(() => {});
+      }
+
+      if (toastTitle) {
+        pushToast({
+          title: toastTitle,
+          detail: 'Saved as your default across reloads',
+          tone: 'positive',
+        });
+      }
+    },
+    [theme, lobbyTheme, reducedMotion, compactMode, pushToast]
+  );
+
   // Load workspace bootstrap + connect Socket.IO + WebRTC voice manager
   useEffect(() => {
     if (!token) {
@@ -150,6 +193,19 @@ export default function App() {
         if (cancelled) return;
         setCurrentUser(data.me);
         setDbMode(data.dbMode || 'memory');
+        const userPrefs = getStoredPrefs(data.me?.id);
+        const resolvedTheme = data.me?.theme || userPrefs.theme || 'dark';
+        const resolvedLobby = data.me?.lobbyTheme || userPrefs.lobbyTheme || 'midnight';
+        setTheme(resolvedTheme);
+        setLobbyTheme(resolvedLobby);
+        setReducedMotion(Boolean(userPrefs.reducedMotion));
+        setCompactMode(Boolean(userPrefs.compactMode));
+        saveStoredPrefs(data.me?.id, {
+          theme: resolvedTheme,
+          lobbyTheme: resolvedLobby,
+          reducedMotion: Boolean(userPrefs.reducedMotion),
+          compactMode: Boolean(userPrefs.compactMode),
+        });
         setUsersMap(data.users || {});
         setServers(data.servers || []);
         setChannels(data.channels || []);
@@ -369,7 +425,7 @@ export default function App() {
   if (!token || (!booting && !currentUser)) {
     return (
       <>
-        <AuthGate onAuthenticated={handleAuthenticated} />
+        <AuthGate lobbyTheme={lobbyTheme} onAuthenticated={handleAuthenticated} />
         <ToastStack toasts={toasts} onDismiss={dismissToast} />
       </>
     );
@@ -377,7 +433,7 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="auth-shell">
+      <div className="auth-shell" data-lobby={lobbyTheme}>
         <div className="boot-pill">
           <span className="mini-spinner" />
           <span>Connecting to Chattingo</span>
@@ -820,10 +876,23 @@ export default function App() {
                 reducedMotion={reducedMotion}
                 compactMode={compactMode}
                 dbMode={dbMode}
-                onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-                onSelectLobbyTheme={setLobbyTheme}
-                onToggleReducedMotion={() => setReducedMotion((v) => !v)}
-                onToggleCompactMode={() => setCompactMode((v) => !v)}
+                onToggleTheme={() => {
+                  const nextTheme = theme === 'dark' ? 'light' : 'dark';
+                  updateAppearancePrefs(
+                    { theme: nextTheme },
+                    `Switched to ${nextTheme === 'dark' ? 'Dark Studio' : 'Light Paper'}`
+                  );
+                }}
+                onSelectLobbyTheme={(id) => {
+                  const label = LOBBY_THEMES.find((lt) => lt.id === id)?.label || id;
+                  updateAppearancePrefs({ lobbyTheme: id }, `Theme: ${label}`);
+                }}
+                onToggleReducedMotion={() =>
+                  updateAppearancePrefs({ reducedMotion: !reducedMotion })
+                }
+                onToggleCompactMode={() =>
+                  updateAppearancePrefs({ compactMode: !compactMode })
+                }
                 onOpenProfile={() => setProfileTarget(usersMap[currentUser.id] || currentUser)}
                 onOpenSheet={() => setSheetOpen(true)}
                 onOpenNewChannel={() => setNewChannelOpen(true)}
@@ -970,7 +1039,13 @@ export default function App() {
               <button
                 type="button"
                 className="secondary-btn"
-                onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+                onClick={() => {
+                  const nextTheme = theme === 'dark' ? 'light' : 'dark';
+                  updateAppearancePrefs(
+                    { theme: nextTheme },
+                    `Switched to ${nextTheme === 'dark' ? 'Dark Studio' : 'Light Paper'}`
+                  );
+                }}
               >
                 Switch to {theme === 'dark' ? 'light' : 'dark'}
               </button>
@@ -982,7 +1057,7 @@ export default function App() {
                 role="switch"
                 aria-checked={reducedMotion}
                 className={`bouncy-switch ${reducedMotion ? 'is-on' : ''}`}
-                onClick={() => setReducedMotion((v) => !v)}
+                onClick={() => updateAppearancePrefs({ reducedMotion: !reducedMotion })}
               >
                 <span className="switch-thumb" />
               </button>

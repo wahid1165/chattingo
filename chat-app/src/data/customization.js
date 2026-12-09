@@ -24,9 +24,9 @@ export const REACTION_CHOICES = [
 ];
 
 export const LOBBY_THEMES = [
+  { id: 'midnight', label: 'Midnight Nebula', swatch: '#111827' },
   { id: 'studio', label: 'Classic Studio', swatch: '#161513' },
   { id: 'ember-grid', label: 'Ember Grid', swatch: '#2a1b14' },
-  { id: 'midnight', label: 'Midnight Nebula', swatch: '#111827' },
   { id: 'forest', label: 'Forest Canopy', swatch: '#112119' },
   { id: 'warm-sunset', label: 'Warm Sunset', swatch: '#2a1622' },
 ];

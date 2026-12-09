@@ -48,7 +48,7 @@ import MembersSheet from './src/components/MembersSheet';
 import ProfileModal from './src/components/ProfileModal';
 import SearchModal from './src/components/SearchModal';
 import SettingsModal from './src/components/SettingsModal';
-import { loadSession, mobileApi, savePrefs, saveToken } from './src/api';
+import { loadSession, loadUserPrefs, mobileApi, savePrefs, saveToken } from './src/api';
 import {
   getThemeColors,
   LOBBY_THEMES,
@@ -331,7 +331,8 @@ function AppInner() {
   const [dbMode, setDbMode] = useState('postgres');
 
   const [themeName, setThemeName] = useState('dark');
-  const [lobbyTheme, setLobbyTheme] = useState('studio');
+  const [lobbyTheme, setLobbyTheme] = useState('midnight');
+  const [lobbyThemeExplicit, setLobbyThemeExplicit] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [compactMode, setCompactMode] = useState(false);
 
@@ -464,7 +465,8 @@ function AppInner() {
       setToken(savedToken);
       if (prefs) {
         setThemeName(prefs.theme || 'dark');
-        setLobbyTheme(prefs.lobbyTheme || 'studio');
+        setLobbyTheme(prefs.lobbyTheme || 'midnight');
+        setLobbyThemeExplicit(Boolean(prefs.lobbyThemeExplicit));
         setReducedMotion(Boolean(prefs.reducedMotion));
         setCompactMode(Boolean(prefs.compactMode));
       }
@@ -473,12 +475,36 @@ function AppInner() {
   }, []);
 
   const updatePref = (patch) => {
-    const next = { theme: themeName, lobbyTheme, reducedMotion, compactMode, ...patch };
+    const nextExplicit = patch.lobbyTheme !== undefined ? true : lobbyThemeExplicit;
+    const next = {
+      theme: themeName,
+      lobbyTheme,
+      lobbyThemeExplicit: nextExplicit,
+      reducedMotion,
+      compactMode,
+      ...patch,
+    };
     if (patch.theme !== undefined) setThemeName(patch.theme);
-    if (patch.lobbyTheme !== undefined) setLobbyTheme(patch.lobbyTheme);
+    if (patch.lobbyTheme !== undefined) {
+      setLobbyTheme(patch.lobbyTheme);
+      setLobbyThemeExplicit(true);
+    }
     if (patch.reducedMotion !== undefined) setReducedMotion(patch.reducedMotion);
     if (patch.compactMode !== undefined) setCompactMode(patch.compactMode);
-    savePrefs(next).catch(() => {});
+    const uid = currentUserRef.current?.id;
+    savePrefs(next, uid).catch(() => {});
+    if (uid && apiUrl && (patch.theme !== undefined || patch.lobbyTheme !== undefined)) {
+      mobileApi
+        .updateProfile(apiUrl, { theme: next.theme, lobbyTheme: next.lobbyTheme })
+        .then(({ user }) => {
+          if (!user) return;
+          setCurrentUser((prev) => (prev ? { ...prev, ...user } : prev));
+          setUsersMap((prev) => ({ ...prev, [user.id]: user }));
+        })
+        .catch(() => {});
+      setNotice('Saved as your default theme');
+      setTimeout(() => setNotice(''), 2400);
+    }
   };
 
   useEffect(() => {
@@ -488,11 +514,26 @@ function AppInner() {
 
     mobileApi
       .bootstrap(apiUrl, token)
-      .then((data) => {
+      .then(async (data) => {
         if (cancelled) return;
         setCurrentUser(data.me);
         setUserStatus(data.me?.status || 'online');
         setDbMode(data.dbMode || 'postgres');
+        const userPrefs = await loadUserPrefs(data.me?.id);
+        const resolvedTheme = data.me?.theme || userPrefs?.theme || 'dark';
+        const resolvedLobby = data.me?.lobbyTheme || userPrefs?.lobbyTheme || 'midnight';
+        setThemeName(resolvedTheme);
+        setLobbyTheme(resolvedLobby);
+        savePrefs(
+          {
+            theme: resolvedTheme,
+            lobbyTheme: resolvedLobby,
+            lobbyThemeExplicit: true,
+            reducedMotion: Boolean(userPrefs?.reducedMotion ?? reducedMotion),
+            compactMode: Boolean(userPrefs?.compactMode ?? compactMode),
+          },
+          data.me?.id
+        ).catch(() => {});
         setUsersMap(data.users || {});
         setServers(data.servers || []);
         setChannels(data.channels || []);
@@ -666,19 +707,26 @@ function AppInner() {
     await handleLocalReset();
   };
 
+  const authLobbyBg =
+    lobbyTheme === 'studio'
+      ? colors.bgBase
+      : themeName === 'light'
+      ? lobbyPreset.lightBg
+      : lobbyPreset.swatch;
+
   if (booting) {
     return (
       <View
         style={[
           styles.centerBoot,
           {
-            backgroundColor: '#12110f',
+            backgroundColor: authLobbyBg,
             paddingTop: insets.top,
             paddingBottom: insets.bottom,
           },
         ]}
       >
-        <StatusBar style="light" translucent />
+        <StatusBar style={themeName === 'light' ? 'dark' : 'light'} translucent />
         <ActivityIndicator color={colors.accent} size="large" />
         <Text style={[styles.bootText, { color: colors.inkSecondary }]}>
           Connecting to Chattingo
@@ -689,8 +737,14 @@ function AppInner() {
 
   if (!token || !currentUser) {
     return (
-      <View style={{ flex: 1, backgroundColor: colors.bgBase }}>
+      <View style={{ flex: 1, backgroundColor: authLobbyBg }}>
         <StatusBar style={themeName === 'light' ? 'dark' : 'light'} translucent />
+        {lobbyTheme !== 'studio' && (
+          <View style={StyleSheet.absoluteFill} pointerEvents="none">
+            <View style={[styles.lobbyGlowTop, { backgroundColor: lobbyPreset.accentTint }]} />
+            <View style={[styles.lobbyGlowBottom, { backgroundColor: lobbyPreset.accentTint }]} />
+          </View>
+        )}
         <AuthScreen
           initialApiUrl={apiUrl}
           colors={colors}

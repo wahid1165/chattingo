@@ -3900,6 +3900,13 @@ textarea:focus-visible {
   flex-shrink: 0;
 }
 
+.auth-shell[data-lobby='midnight'] {
+  background-color: #0e1320;
+  background-image:
+    radial-gradient(circle at 22% 20%, rgba(99, 102, 241, 0.16), transparent 46%),
+    radial-gradient(circle at 80% 78%, rgba(56, 189, 248, 0.11), transparent 46%);
+}
+
 /* Custom Chat Lobby Backgrounds */
 .app-shell[data-lobby='ember-grid'] .stream-shell {
   background-image: radial-gradient(rgba(232, 123, 53, 0.12) 1px, transparent 1px);
@@ -3907,9 +3914,17 @@ textarea:focus-visible {
 }
 
 .app-shell[data-lobby='midnight'] .stream-shell {
+  background-color: #101624;
   background-image:
-    radial-gradient(circle at 20% 20%, rgba(99, 102, 241, 0.14), transparent 45%),
-    radial-gradient(circle at 80% 75%, rgba(56, 189, 248, 0.1), transparent 45%);
+    radial-gradient(circle at 20% 20%, rgba(99, 102, 241, 0.18), transparent 46%),
+    radial-gradient(circle at 80% 75%, rgba(56, 189, 248, 0.13), transparent 46%);
+}
+
+[data-theme='light'] .app-shell[data-lobby='midnight'] .stream-shell {
+  background-color: #eef2fa;
+  background-image:
+    radial-gradient(circle at 20% 20%, rgba(99, 102, 241, 0.14), transparent 46%),
+    radial-gradient(circle at 80% 75%, rgba(56, 189, 248, 0.1), transparent 46%);
 }
 
 .app-shell[data-lobby='forest'] .stream-shell {

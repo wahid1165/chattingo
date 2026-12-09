@@ -10,6 +10,8 @@ const LOCAL_DB_PATH = path.join(__dirname, 'data', 'chattingo.json');
 const { Pool } = pg;
 
 const AVATAR_TONES = ['#e87b35', '#4cc38a', '#7fa8c9', '#d4a359', '#a68bc4'];
+const ALLOWED_THEMES = new Set(['dark', 'light']);
+const ALLOWED_LOBBY_THEMES = new Set(['studio', 'ember-grid', 'midnight', 'forest', 'warm-sunset']);
 
 function makeInitials(name) {
   return (
@@ -80,6 +82,8 @@ async function initPostgresSchema(pool) {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS is_guest BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_icon TEXT NOT NULL DEFAULT '';
     ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT NOT NULL DEFAULT '';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS theme TEXT NOT NULL DEFAULT 'dark';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS lobby_theme TEXT NOT NULL DEFAULT 'midnight';
 
     CREATE TABLE IF NOT EXISTS friendships (
       id TEXT PRIMARY KEY,
@@ -195,7 +199,7 @@ function createPostgresStore(pool) {
 
     async findUserById(id) {
       const { rows } = await pool.query(
-        'SELECT id, name, initials, email, role, tone, status, is_guest AS "isGuest", avatar_icon AS "avatarIcon", bio FROM users WHERE id = $1',
+        'SELECT id, name, initials, email, role, tone, status, is_guest AS "isGuest", avatar_icon AS "avatarIcon", bio, theme, lobby_theme AS "lobbyTheme" FROM users WHERE id = $1',
         [id]
       );
       return rows[0] || null;
@@ -206,15 +210,15 @@ function createPostgresStore(pool) {
       const initials = makeInitials(name);
       const tone = AVATAR_TONES[Math.floor(Math.random() * AVATAR_TONES.length)];
       const { rows } = await pool.query(
-        `INSERT INTO users (id, name, initials, email, password_hash, role, tone, status, is_guest, avatar_icon, bio)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'online', $8, '', '')
-         RETURNING id, name, initials, email, role, tone, status, is_guest AS "isGuest", avatar_icon AS "avatarIcon", bio`,
+        `INSERT INTO users (id, name, initials, email, password_hash, role, tone, status, is_guest, avatar_icon, bio, theme, lobby_theme)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'online', $8, '', '', 'dark', 'midnight')
+         RETURNING id, name, initials, email, role, tone, status, is_guest AS "isGuest", avatar_icon AS "avatarIcon", bio, theme, lobby_theme AS "lobbyTheme"`,
         [id, name.trim(), initials, email.toLowerCase(), passwordHash, role, tone, Boolean(isGuest)]
       );
       return rows[0];
     },
 
-    async updateUserProfile({ userId, name, tone, avatarIcon, bio }) {
+    async updateUserProfile({ userId, name, tone, avatarIcon, bio, theme, lobbyTheme }) {
       const cur = await this.findUserById(userId);
       if (!cur) return null;
       const nextName = typeof name === 'string' && name.trim().length >= 2 ? name.trim().slice(0, 40) : cur.name;
@@ -222,11 +226,15 @@ function createPostgresStore(pool) {
       const nextTone = /^#[0-9a-f]{6}$/i.test(tone || '') ? tone : cur.tone;
       const nextIcon = typeof avatarIcon === 'string' ? avatarIcon.trim().slice(0, 8) : cur.avatarIcon || '';
       const nextBio = typeof bio === 'string' ? bio.trim().slice(0, 180) : cur.bio || '';
+      const nextTheme = ALLOWED_THEMES.has(theme) ? theme : cur.theme || 'dark';
+      const nextLobbyTheme = ALLOWED_LOBBY_THEMES.has(lobbyTheme)
+        ? lobbyTheme
+        : cur.lobbyTheme || 'midnight';
       const { rows } = await pool.query(
-        `UPDATE users SET name = $1, initials = $2, tone = $3, avatar_icon = $4, bio = $5
-         WHERE id = $6
-         RETURNING id, name, initials, role, tone, status, is_guest AS "isGuest", avatar_icon AS "avatarIcon", bio`,
-        [nextName, nextInitials, nextTone, nextIcon, nextBio, userId]
+        `UPDATE users SET name = $1, initials = $2, tone = $3, avatar_icon = $4, bio = $5, theme = $6, lobby_theme = $7
+         WHERE id = $8
+         RETURNING id, name, initials, role, tone, status, is_guest AS "isGuest", avatar_icon AS "avatarIcon", bio, theme, lobby_theme AS "lobbyTheme"`,
+        [nextName, nextInitials, nextTone, nextIcon, nextBio, nextTheme, nextLobbyTheme, userId]
       );
       return rows[0] ? { ...rows[0], activity: rows[0].role } : null;
     },
@@ -242,7 +250,7 @@ function createPostgresStore(pool) {
 
     async getBootstrap(userId) {
       const [usersRes, serversRes, channelsRes, msgsRes, friendsRes] = await Promise.all([
-        pool.query('SELECT id, name, initials, role, tone, status, is_guest AS "isGuest", avatar_icon AS "avatarIcon", bio FROM users'),
+        pool.query('SELECT id, name, initials, role, tone, status, is_guest AS "isGuest", avatar_icon AS "avatarIcon", bio, theme, lobby_theme AS "lobbyTheme" FROM users'),
         pool.query('SELECT * FROM servers ORDER BY created_at ASC'),
         pool.query('SELECT * FROM channels ORDER BY sort_order ASC, created_at ASC'),
         pool.query('SELECT * FROM messages ORDER BY created_at ASC'),
@@ -676,7 +684,11 @@ function createLocalFileStore() {
       const u = state.users[id];
       if (!u) return null;
       const { password_hash, ...pub } = u;
-      return pub;
+      return {
+        ...pub,
+        theme: pub.theme || 'dark',
+        lobbyTheme: pub.lobbyTheme || 'midnight',
+      };
     },
 
     async createUser({ name, email, passwordHash, role = 'Member', isGuest = false }) {
@@ -691,6 +703,8 @@ function createLocalFileStore() {
         tone: AVATAR_TONES[Math.floor(Math.random() * AVATAR_TONES.length)],
         avatarIcon: '',
         bio: '',
+        theme: 'dark',
+        lobbyTheme: 'midnight',
         status: 'online',
         isGuest: Boolean(isGuest),
       };
@@ -700,7 +714,7 @@ function createLocalFileStore() {
       return pub;
     },
 
-    async updateUserProfile({ userId, name, tone, avatarIcon, bio }) {
+    async updateUserProfile({ userId, name, tone, avatarIcon, bio, theme, lobbyTheme }) {
       const u = state.users[userId];
       if (!u) return null;
       if (typeof name === 'string' && name.trim().length >= 2) {
@@ -710,6 +724,8 @@ function createLocalFileStore() {
       if (/^#[0-9a-f]{6}$/i.test(tone || '')) u.tone = tone;
       if (typeof avatarIcon === 'string') u.avatarIcon = avatarIcon.trim().slice(0, 8);
       if (typeof bio === 'string') u.bio = bio.trim().slice(0, 180);
+      if (ALLOWED_THEMES.has(theme)) u.theme = theme;
+      if (ALLOWED_LOBBY_THEMES.has(lobbyTheme)) u.lobbyTheme = lobbyTheme;
       persist();
       const { password_hash, ...pub } = u;
       return { ...pub, activity: u.role };
@@ -745,6 +761,8 @@ function createLocalFileStore() {
           tone: u.tone,
           avatarIcon: u.avatarIcon || '',
           bio: u.bio || '',
+          theme: u.theme || 'dark',
+          lobbyTheme: u.lobbyTheme || 'midnight',
           status: u.status,
           isGuest: Boolean(u.isGuest),
           activity: u.role,

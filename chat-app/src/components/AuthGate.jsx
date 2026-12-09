@@ -7,7 +7,7 @@ import { guestJoin, loginAccount, registerAccount } from '../utils/api.js';
  * Clean Chattingo Sign-In / Register / Instant Guest Gate.
  * Supports multi-tab testing in 1 click or full email/password accounts.
  */
-export default function AuthGate({ onAuthenticated }) {
+export default function AuthGate({ lobbyTheme = 'midnight', onAuthenticated }) {
   const [mode, setMode] = useState('guest'); // 'guest' | 'login' | 'register'
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -56,7 +56,7 @@ export default function AuthGate({ onAuthenticated }) {
   };
 
   return (
-    <div className="auth-shell">
+    <div className="auth-shell" data-lobby={lobbyTheme}>
       <div className={`auth-card ${shake ? 'is-shaking' : ''}`}>
         <div className="auth-brand">
           <div className="auth-logo-tile">

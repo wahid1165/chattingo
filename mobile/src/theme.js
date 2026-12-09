@@ -79,9 +79,9 @@ export const REACTION_CHOICES = [
 ];
 
 export const LOBBY_THEMES = [
+  { id: 'midnight', label: 'Midnight Nebula', swatch: '#121826', lightBg: '#eef2fa', accentTint: 'rgba(99,102,241,0.12)' },
   { id: 'studio', label: 'Classic Studio', swatch: '#161513', lightBg: '#f7f4ee', accentTint: 'transparent' },
   { id: 'ember-grid', label: 'Ember Glow', swatch: '#241813', lightBg: '#f9efe8', accentTint: 'rgba(232,123,53,0.10)' },
-  { id: 'midnight', label: 'Midnight Nebula', swatch: '#121826', lightBg: '#eef2fa', accentTint: 'rgba(99,102,241,0.12)' },
   { id: 'forest', label: 'Forest Canopy', swatch: '#111f18', lightBg: '#ecf6f0', accentTint: 'rgba(76,195,138,0.11)' },
   { id: 'warm-sunset', label: 'Warm Sunset', swatch: '#24141d', lightBg: '#faeff5', accentTint: 'rgba(236,72,153,0.10)' },
 ];

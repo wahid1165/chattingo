@@ -362,7 +362,7 @@ export default function AdvancedHoverMenu({
                 )}
 
                 <div className="submenu-head" style={{ marginTop: 4 }}>
-                  Lobby background theme
+                  Lobby background theme · saved per user
                 </div>
                 <div className="lobby-swatch-row">
                   {LOBBY_THEMES.map((lt) => (

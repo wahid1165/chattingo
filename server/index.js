@@ -165,7 +165,11 @@ function requireAuth(req, res, next) {
 }
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, dbMode: store.mode });
+  res.json({
+    ok: true,
+    dbMode: store.mode,
+    defaults: { theme: 'dark', lobbyTheme: 'midnight' },
+  });
 });
 
 const authLimiter = rateLimitMiddleware({ scope: 'auth', limit: 25, windowMs: 60_000 });
@@ -231,7 +235,9 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
     await store.setUserStatus(found.id, 'online');
-    const { password_hash, ...user } = found;
+    const { password_hash, lobby_theme, ...user } = found;
+    user.theme = user.theme || 'dark';
+    user.lobbyTheme = user.lobbyTheme || lobby_theme || 'midnight';
     user.status = 'online';
     const token = signToken(user);
     io.emit('user:status', { userId: user.id, status: 'online' });
@@ -328,16 +334,18 @@ app.get('/api/bootstrap', requireAuth, async (req, res) => {
   }
 });
 
-// Control 09: Update own profile (color, avatarIcon, bio, display name)
+// Control 09: Update own profile (color, avatarIcon, bio, display name, theme prefs)
 app.patch('/api/users/me', requireAuth, writeLimiter, async (req, res) => {
   try {
-    const { name, tone, avatarIcon, bio } = req.body || {};
+    const { name, tone, avatarIcon, bio, theme, lobbyTheme } = req.body || {};
     const updated = await store.updateUserProfile({
       userId: req.auth.sub,
       name,
       tone,
       avatarIcon,
       bio,
+      theme,
+      lobbyTheme,
     });
     if (!updated) return res.status(404).json({ error: 'User not found' });
     io.emit('user:updated', updated);

@@ -1,6 +1,42 @@
 export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
 const TOKEN_KEY = 'chattingo_token';
+const PREFS_KEY = 'chattingo_theme_prefs';
+export const DEFAULT_PREFS = {
+  theme: 'dark',
+  lobbyTheme: 'midnight',
+  reducedMotion: false,
+  compactMode: false,
+};
+
+export function getStoredPrefs(userId) {
+  let devicePrefs = {};
+  let userPrefs = {};
+  try {
+    devicePrefs = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+  } catch {
+    devicePrefs = {};
+  }
+  if (userId) {
+    try {
+      userPrefs = JSON.parse(localStorage.getItem(`${PREFS_KEY}_${userId}`) || '{}');
+    } catch {
+      userPrefs = {};
+    }
+  }
+  return { ...DEFAULT_PREFS, ...devicePrefs, ...userPrefs };
+}
+
+export function saveStoredPrefs(userId, prefs) {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    if (userId) {
+      localStorage.setItem(`${PREFS_KEY}_${userId}`, JSON.stringify(prefs));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export function getStoredToken() {
   return localStorage.getItem(TOKEN_KEY) || '';
