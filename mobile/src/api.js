@@ -25,9 +25,17 @@ export async function loadSession() {
       // ignore corrupted prefs
     }
   }
+  const envUrl = getDefaultApiUrl();
+  const isLocalhost = (u) => /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test((u || '').trim());
+  const effectiveUrl =
+    envUrl && !isLocalhost(envUrl)
+      ? envUrl
+      : savedUrl && !isLocalhost(savedUrl)
+      ? savedUrl
+      : envUrl;
   return {
     token: token || '',
-    apiUrl: savedUrl || getDefaultApiUrl(),
+    apiUrl: effectiveUrl,
     prefs,
   };
 }
