@@ -164,11 +164,17 @@ export default function LeftDrawer({
         >
           <View style={styles.columnsWrap}>
             {/* Far-Left Server Rail (Home DMs + Servers) */}
-            <ScrollView
-              style={[styles.rail, { borderRightColor: colors.hairline, backgroundColor: colors.bgBase }]}
-              contentContainerStyle={styles.railContent}
-              showsVerticalScrollIndicator={false}
+            <View
+              style={[
+                styles.railWrap,
+                { borderRightColor: colors.hairline, backgroundColor: colors.bgBase },
+              ]}
             >
+              <ScrollView
+                style={styles.railScroll}
+                contentContainerStyle={styles.railContent}
+                showsVerticalScrollIndicator={false}
+              >
               <Pressable
                 onPress={() => onSelectServer('home')}
                 style={[
@@ -227,7 +233,8 @@ export default function LeftDrawer({
               >
                 <Plus size={18} color={colors.positive} />
               </Pressable>
-            </ScrollView>
+              </ScrollView>
+            </View>
 
             {/* Right Channel & DM List */}
             <View style={styles.channelsCol}>
@@ -252,8 +259,8 @@ export default function LeftDrawer({
                 ]}
               >
                 <Search size={14} color={colors.inkMuted} />
-                <Text style={[styles.searchBtnText, { color: colors.inkMuted }]}>
-                  Search DMs, channels, chats
+                <Text style={[styles.searchBtnText, { color: colors.inkMuted }]} numberOfLines={1}>
+                  Search DMs, channels...
                 </Text>
               </Pressable>
 
@@ -492,7 +499,7 @@ export default function LeftDrawer({
                       ]}
                     />
                   </View>
-                  <View style={{ flex: 1 }}>
+                  <View style={styles.footerTextWrap}>
                     <Text
                       style={[styles.footerName, { color: colors.inkPrimary }]}
                       numberOfLines={1}
@@ -550,7 +557,8 @@ const styles = StyleSheet.create({
     elevation: 16,
   },
   columnsWrap: { flex: 1, flexDirection: 'row' },
-  rail: { width: 68, borderRightWidth: 1 },
+  railWrap: { width: 64, flexShrink: 0, flexGrow: 0, borderRightWidth: 1 },
+  railScroll: { flex: 1 },
   railContent: { alignItems: 'center', paddingVertical: 10, gap: 10 },
   railItemBtn: {
     width: 44,
@@ -564,7 +572,7 @@ const styles = StyleSheet.create({
   railDivider: { width: 28, height: 1, marginVertical: 2 },
   railInitials: { fontSize: 13, fontWeight: '700' },
   railAddBtn: { borderStyle: 'dashed', borderRadius: 22 },
-  channelsCol: { flex: 1 },
+  channelsCol: { flex: 1, minWidth: 0 },
   panelHeader: {
     height: 48,
     paddingHorizontal: 14,
@@ -625,12 +633,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 10,
     borderTopWidth: 1,
-    gap: 4,
+    gap: 2,
   },
-  userIdentity: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  userIdentity: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginRight: 4,
+  },
+  footerTextWrap: { flex: 1, minWidth: 0 },
   avatarSmall: {
     width: 32,
     height: 32,
+    flexShrink: 0,
     borderRadius: 10,
     borderWidth: 1.5,
     alignItems: 'center',
@@ -649,8 +666,9 @@ const styles = StyleSheet.create({
   footerName: { fontSize: 12, fontWeight: '600' },
   footerStatus: { fontSize: 10, textTransform: 'capitalize', fontWeight: '600' },
   footerIconBtn: {
-    width: 32,
-    height: 32,
+    width: 30,
+    height: 30,
+    flexShrink: 0,
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
