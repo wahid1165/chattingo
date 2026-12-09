@@ -24,5 +24,15 @@
     "ios": "expo start --ios",
     "web": "expo start --web"
   },
+  "expo": {
+    "doctor": {
+      "reactNativeDirectoryCheck": {
+        "exclude": [
+          "react-native-background-actions",
+          "react-native-incall-manager"
+        ]
+      }
+    }
+  },
   "private": true
 }
