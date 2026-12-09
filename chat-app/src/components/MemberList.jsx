@@ -1,14 +1,15 @@
 import React from 'react';
-import { Trash2 } from 'lucide-react';
+import { MessageSquare, Trash2 } from 'lucide-react';
 
 /**
  * Simple Discord-style right Member List synced with live usersMap.
- * Includes hover delete button (Poka-yoke confirm) and Guest badge for ephemeral users.
+ * Includes hover delete button (Poka-yoke confirm), DM button, and Guest badge.
  */
 export default function MemberList({
   usersMap = {},
   memberIds,
   currentUserId,
+  onStartDm,
   onDeleteUserPrompt,
 }) {
   const keys = memberIds && memberIds.length > 0 ? memberIds : Object.keys(usersMap);
@@ -39,6 +40,17 @@ export default function MemberList({
                 </div>
                 <div className="member-activity">{m.activity || m.role || 'Member'}</div>
               </div>
+              {onStartDm && !isMe && (
+                <button
+                  type="button"
+                  className="member-delete-btn"
+                  onClick={() => onStartDm(m)}
+                  aria-label={`Message ${m.name}`}
+                  title={`Message ${m.name}`}
+                >
+                  <MessageSquare size={14} strokeWidth={1.5} />
+                </button>
+              )}
               {onDeleteUserPrompt && isMe && (
                 <button
                   type="button"

@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const TOKEN_KEY = 'chattingo_mobile_token';
 const URL_KEY = 'chattingo_mobile_api_url';
+const PREFS_KEY = 'chattingo_mobile_prefs';
 
 export function getDefaultApiUrl() {
   if (process.env.EXPO_PUBLIC_API_URL) {
@@ -11,14 +12,28 @@ export function getDefaultApiUrl() {
 }
 
 export async function loadSession() {
-  const [token, savedUrl] = await Promise.all([
+  const [token, savedUrl, rawPrefs] = await Promise.all([
     AsyncStorage.getItem(TOKEN_KEY),
     AsyncStorage.getItem(URL_KEY),
+    AsyncStorage.getItem(PREFS_KEY),
   ]);
+  let prefs = { theme: 'dark', reducedMotion: false, compactMode: false };
+  if (rawPrefs) {
+    try {
+      prefs = { ...prefs, ...JSON.parse(rawPrefs) };
+    } catch {
+      // ignore corrupted prefs
+    }
+  }
   return {
     token: token || '',
     apiUrl: savedUrl || getDefaultApiUrl(),
+    prefs,
   };
+}
+
+export async function savePrefs(prefs) {
+  await AsyncStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
 }
 
 export async function saveToken(token) {
@@ -69,6 +84,10 @@ export const mobileApi = {
     apiRequest(baseUrl, '/api/channels', { method: 'POST', body: payload }),
   deleteChannel: (baseUrl, id) =>
     apiRequest(baseUrl, `/api/channels/${id}`, { method: 'DELETE' }),
+  togglePinChannel: (baseUrl, id) =>
+    apiRequest(baseUrl, `/api/channels/${id}/pin`, { method: 'PATCH' }),
+  createDm: (baseUrl, recipientId) =>
+    apiRequest(baseUrl, '/api/dms', { method: 'POST', body: { recipientId } }),
   deleteUser: (baseUrl, id) =>
     apiRequest(baseUrl, `/api/users/${id}`, { method: 'DELETE' }),
 };

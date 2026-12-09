@@ -28,27 +28,33 @@ import {
   HeadphoneOff,
   Headphones,
   Heart,
-  LogOut,
   Menu,
+  MessageSquare,
   Mic,
   MicOff,
   PhoneOff,
   Pin,
   Plus,
+  Search,
+  SlidersHorizontal,
   ThumbsUp,
   Trash2,
   Users,
-  Volume2,
   X,
 } from 'lucide-react-native';
 import AuthScreen from './src/components/AuthScreen';
-import { loadSession, mobileApi, saveToken } from './src/api';
-import { COLORS, SERVER_COLORS } from './src/theme';
+import LeftDrawer from './src/components/LeftDrawer';
+import MembersSheet from './src/components/MembersSheet';
+import SearchModal from './src/components/SearchModal';
+import SettingsModal from './src/components/SettingsModal';
+import { loadSession, mobileApi, savePrefs, saveToken } from './src/api';
+import { getThemeColors, SERVER_COLORS } from './src/theme';
 import { createMobileVoiceManager } from './src/voice';
 
 const LOGO_IMG = require('./assets/logo.png');
+const STATUS_CYCLE = ['online', 'away', 'offline'];
 
-function MobileWelcomeOverlay({ userName, onDone }) {
+function MobileWelcomeOverlay({ userName, colors, onDone }) {
   const scale = useRef(new Animated.Value(0.65)).current;
   const opacity = useRef(new Animated.Value(0)).current;
 
@@ -65,22 +71,51 @@ function MobileWelcomeOverlay({ userName, onDone }) {
 
   return (
     <Animated.View style={[styles.welcomeOverlay, { opacity }]}>
-      <Animated.View style={[styles.welcomeBox, { transform: [{ scale }] }]}>
+      <Animated.View
+        style={[
+          styles.welcomeBox,
+          {
+            backgroundColor: colors.bgCard,
+            borderColor: colors.hairlineStrong,
+            transform: [{ scale }],
+          },
+        ]}
+      >
         <View style={styles.welcomeLogoTile}>
           <Image source={LOGO_IMG} style={styles.welcomeLogo} resizeMode="contain" />
         </View>
-        <Text style={styles.welcomeTitle}>Welcome to Chattingo</Text>
-        <Text style={styles.welcomeSub}>Signed in as {userName}</Text>
+        <Text style={[styles.welcomeTitle, { color: colors.inkPrimary }]}>
+          Welcome to Chattingo
+        </Text>
+        <Text style={[styles.welcomeSub, { color: colors.inkSecondary }]}>
+          Signed in as {userName}
+        </Text>
       </Animated.View>
     </Animated.View>
   );
 }
 
-function BouncyMessageCard({ msg, sender, isMe, onReply, onReact, onDelete }) {
-  const scale = useRef(new Animated.Value(0.95)).current;
-  const opacity = useRef(new Animated.Value(0)).current;
+function BouncyMessageCard({
+  msg,
+  sender,
+  isMe,
+  colors,
+  compactMode,
+  reducedMotion,
+  onReply,
+  onReact,
+  onTogglePin,
+  onDelete,
+}) {
+  const scale = useRef(new Animated.Value(reducedMotion ? 1 : 0.95)).current;
+  const opacity = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
 
   useEffect(() => {
+    if (reducedMotion) {
+      scale.setValue(1);
+      opacity.setValue(1);
+      return;
+    }
     Animated.parallel([
       Animated.spring(scale, {
         toValue: 1,
@@ -94,69 +129,108 @@ function BouncyMessageCard({ msg, sender, isMe, onReply, onReact, onDelete }) {
         useNativeDriver: true,
       }),
     ]).start();
-  }, [scale, opacity]);
+  }, [scale, opacity, reducedMotion]);
 
   return (
     <Animated.View
       style={[
         styles.msgCard,
-        isMe && styles.msgCardMine,
-        { opacity, transform: [{ scale }] },
+        {
+          backgroundColor: isMe ? colors.bgRaised : colors.bgCard,
+          borderColor: msg.pinned ? colors.accent : colors.hairline,
+          padding: compactMode ? 9 : 12,
+          gap: compactMode ? 5 : 8,
+          opacity,
+          transform: [{ scale }],
+        },
       ]}
     >
       <View style={styles.msgHeader}>
-        <View style={[styles.avatarBox, { borderColor: sender?.tone || COLORS.accent }]}>
-          <Text style={styles.avatarText}>{sender?.initials || 'MB'}</Text>
+        <View
+          style={[
+            styles.avatarBox,
+            { backgroundColor: colors.bgDeep, borderColor: sender?.tone || colors.accent },
+          ]}
+        >
+          <Text style={[styles.avatarText, { color: colors.inkPrimary }]}>
+            {sender?.initials || 'MB'}
+          </Text>
         </View>
-        <Text style={styles.msgAuthor}>{sender?.name || 'Member'}</Text>
-        <Text style={styles.msgTime}>{msg.time}</Text>
+        <Text style={[styles.msgAuthor, { color: colors.inkPrimary }]}>
+          {sender?.name || 'Member'}
+        </Text>
+        <Text style={[styles.msgTime, { color: colors.inkMuted }]}>{msg.time}</Text>
         {msg.pinned ? (
-          <View style={styles.pinPill}>
-            <Pin size={10} color={COLORS.accent} />
-            <Text style={styles.pinPillText}>Pinned</Text>
+          <View style={[styles.pinPill, { backgroundColor: colors.accentSoft }]}>
+            <Pin size={10} color={colors.accent} />
+            <Text style={[styles.pinPillText, { color: colors.accent }]}>Pinned</Text>
           </View>
         ) : null}
         <View style={styles.msgActions}>
+          <Pressable onPress={() => onTogglePin(msg.id)} style={styles.miniAction} hitSlop={8}>
+            <Pin size={14} color={msg.pinned ? colors.accent : colors.inkMuted} />
+          </Pressable>
           <Pressable onPress={() => onReply(msg)} style={styles.miniAction} hitSlop={8}>
-            <CornerUpLeft size={15} color={COLORS.inkSecondary} />
+            <CornerUpLeft size={14} color={colors.inkSecondary} />
           </Pressable>
-          <Pressable onPress={() => onDelete(msg)} style={styles.miniAction} hitSlop={8}>
-            <Trash2 size={15} color={COLORS.inkMuted} />
-          </Pressable>
+          {isMe ? (
+            <Pressable onPress={() => onDelete(msg)} style={styles.miniAction} hitSlop={8}>
+              <Trash2 size={14} color={colors.inkMuted} />
+            </Pressable>
+          ) : null}
         </View>
       </View>
 
       {msg.replyTo ? (
-        <View style={styles.quoteBar}>
-          <Text style={styles.quoteText} numberOfLines={1}>
+        <View
+          style={[
+            styles.quoteBar,
+            { borderLeftColor: colors.accent, backgroundColor: colors.bgBase },
+          ]}
+        >
+          <Text style={[styles.quoteText, { color: colors.inkSecondary }]} numberOfLines={1}>
             {msg.replyTo.author}: {msg.replyTo.text}
           </Text>
         </View>
       ) : null}
 
-      <Text style={styles.msgText}>{msg.text}</Text>
+      <Text style={[styles.msgText, { color: colors.inkPrimary }]}>{msg.text}</Text>
 
       <View style={styles.reactionRow}>
         {(msg.reactions || []).map((r) => (
           <Pressable
             key={r.key}
             onPress={() => onReact(msg.id, r.key)}
-            style={[styles.reactionPill, r.active && styles.reactionPillActive]}
+            style={[
+              styles.reactionPill,
+              {
+                borderColor: r.active ? colors.accent : colors.hairline,
+                backgroundColor: r.active ? colors.accentSoft : colors.bgBase,
+              },
+            ]}
           >
             {r.key === 'heart' ? (
-              <Heart size={12} color={r.active ? COLORS.accent : COLORS.inkSecondary} />
+              <Heart size={12} color={r.active ? colors.accent : colors.inkSecondary} />
             ) : r.key === 'flame' ? (
-              <Flame size={12} color={r.active ? COLORS.accent : COLORS.inkSecondary} />
+              <Flame size={12} color={r.active ? colors.accent : colors.inkSecondary} />
             ) : (
-              <ThumbsUp size={12} color={r.active ? COLORS.accent : COLORS.inkSecondary} />
+              <ThumbsUp size={12} color={r.active ? colors.accent : colors.inkSecondary} />
             )}
-            <Text style={[styles.reactionCount, r.active && { color: COLORS.accent }]}>
+            <Text
+              style={[
+                styles.reactionCount,
+                { color: r.active ? colors.accent : colors.inkSecondary },
+              ]}
+            >
               {r.count}
             </Text>
           </Pressable>
         ))}
-        <Pressable onPress={() => onReact(msg.id, 'thumbs')} style={styles.reactionAdd}>
-          <Plus size={12} color={COLORS.inkMuted} />
+        <Pressable
+          onPress={() => onReact(msg.id, 'thumbs')}
+          style={[styles.reactionAdd, { borderColor: colors.hairlineStrong }]}
+        >
+          <Plus size={12} color={colors.inkMuted} />
         </Pressable>
       </View>
     </Animated.View>
@@ -169,6 +243,11 @@ function AppInner() {
   const [apiUrl, setApiUrl] = useState('');
   const [token, setToken] = useState('');
   const [currentUser, setCurrentUser] = useState(null);
+  const [dbMode, setDbMode] = useState('postgres');
+
+  const [themeName, setThemeName] = useState('dark');
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [compactMode, setCompactMode] = useState(false);
 
   const [usersMap, setUsersMap] = useState({});
   const [servers, setServers] = useState([]);
@@ -179,6 +258,7 @@ function AppInner() {
   const [activeServerId, setActiveServerId] = useState('');
   const [activeChannelId, setActiveChannelId] = useState('');
   const [activeVoiceId, setActiveVoiceId] = useState(null);
+  const [userStatus, setUserStatus] = useState('online');
   const [muted, setMuted] = useState(false);
   const [deafened, setDeafened] = useState(false);
 
@@ -188,13 +268,20 @@ function AppInner() {
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState('pinned');
+  const [dmPickerOpen, setDmPickerOpen] = useState(false);
   const [createServerOpen, setCreateServerOpen] = useState(false);
   const [newServerName, setNewServerName] = useState('');
   const [newServerColor, setNewServerColor] = useState(SERVER_COLORS[0]);
   const [createChannelOpen, setCreateChannelOpen] = useState(false);
   const [newChannelName, setNewChannelName] = useState('');
+  const [newChannelKind, setNewChannelKind] = useState('text');
   const [notice, setNotice] = useState('');
   const [showWelcome, setShowWelcome] = useState(false);
+
+  const colors = getThemeColors(themeName);
 
   const socketRef = useRef(null);
   const voiceRef = useRef(null);
@@ -215,12 +302,24 @@ function AppInner() {
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (dmPickerOpen) {
+        setDmPickerOpen(false);
+        return true;
+      }
       if (createChannelOpen) {
         setCreateChannelOpen(false);
         return true;
       }
       if (createServerOpen) {
         setCreateServerOpen(false);
+        return true;
+      }
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        return true;
+      }
+      if (searchOpen) {
+        setSearchOpen(false);
         return true;
       }
       if (membersOpen) {
@@ -238,7 +337,16 @@ function AppInner() {
       return false;
     });
     return () => sub.remove();
-  }, [createChannelOpen, createServerOpen, membersOpen, drawerOpen, replyTarget]);
+  }, [
+    dmPickerOpen,
+    createChannelOpen,
+    createServerOpen,
+    settingsOpen,
+    searchOpen,
+    membersOpen,
+    drawerOpen,
+    replyTarget,
+  ]);
 
   useEffect(() => {
     activeChRef.current = activeChannelId;
@@ -249,12 +357,25 @@ function AppInner() {
   }, [currentUser]);
 
   useEffect(() => {
-    loadSession().then(({ token: savedToken, apiUrl: savedUrl }) => {
+    loadSession().then(({ token: savedToken, apiUrl: savedUrl, prefs }) => {
       setApiUrl(savedUrl);
       setToken(savedToken);
+      if (prefs) {
+        setThemeName(prefs.theme || 'dark');
+        setReducedMotion(Boolean(prefs.reducedMotion));
+        setCompactMode(Boolean(prefs.compactMode));
+      }
       if (!savedToken) setBooting(false);
     });
   }, []);
+
+  const updatePref = (patch) => {
+    const next = { theme: themeName, reducedMotion, compactMode, ...patch };
+    if (patch.theme !== undefined) setThemeName(patch.theme);
+    if (patch.reducedMotion !== undefined) setReducedMotion(patch.reducedMotion);
+    if (patch.compactMode !== undefined) setCompactMode(patch.compactMode);
+    savePrefs(next).catch(() => {});
+  };
 
   useEffect(() => {
     if (!token || !apiUrl) return;
@@ -266,16 +387,18 @@ function AppInner() {
       .then((data) => {
         if (cancelled) return;
         setCurrentUser(data.me);
+        setUserStatus(data.me?.status || 'online');
+        setDbMode(data.dbMode || 'postgres');
         setUsersMap(data.users || {});
         setServers(data.servers || []);
         setChannels(data.channels || []);
         setMessagesMap(data.messagesMap || {});
         setVoiceRooms(data.voiceRooms || {});
 
-        const firstSrv = data.servers?.[0]?.id || '';
+        const firstSrv = data.servers?.[0]?.id || 'home';
         const firstCh =
           data.channels?.find((c) => c.serverId === firstSrv && c.kind !== 'voice')?.id ||
-          data.channels?.[0]?.id ||
+          data.channels?.find((c) => c.kind !== 'voice')?.id ||
           '';
         setActiveServerId(firstSrv);
         setActiveChannelId(firstCh);
@@ -316,6 +439,15 @@ function AppInner() {
           }));
         });
 
+        socket.on('message:pinned', ({ id, channelId, pinned }) => {
+          setMessagesMap((prev) => ({
+            ...prev,
+            [channelId]: (prev[channelId] || []).map((m) =>
+              m.id === id ? { ...m, pinned } : m
+            ),
+          }));
+        });
+
         socket.on('server:created', ({ server, channels: newChs, initialMessages }) => {
           setServers((prev) => (prev.some((s) => s.id === server.id) ? prev : [...prev, server]));
           setChannels((prev) => {
@@ -341,6 +473,10 @@ function AppInner() {
           setChannels((prev) => prev.filter((c) => c.id !== channelId));
         });
 
+        socket.on('channel:pinned', ({ id, pinned }) => {
+          setChannels((prev) => prev.map((c) => (c.id === id ? { ...c, pinned } : c)));
+        });
+
         socket.on('user:joined', (u) => {
           setUsersMap((prev) => ({ ...prev, [u.id]: u }));
         });
@@ -349,6 +485,9 @@ function AppInner() {
           setUsersMap((prev) =>
             prev[userId] ? { ...prev, [userId]: { ...prev[userId], status } } : prev
           );
+          if (userId === currentUserRef.current?.id) {
+            setUserStatus(status);
+          }
         });
 
         socket.on('user:deleted', ({ userId }) => {
@@ -409,20 +548,32 @@ function AppInner() {
 
   if (booting) {
     return (
-      <View style={[styles.centerBoot, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-        <StatusBar style="light" translucent />
-        <ActivityIndicator color={COLORS.accent} size="large" />
-        <Text style={styles.bootText}>Connecting to Chattingo</Text>
+      <View
+        style={[
+          styles.centerBoot,
+          {
+            backgroundColor: colors.bgBase,
+            paddingTop: insets.top,
+            paddingBottom: insets.bottom,
+          },
+        ]}
+      >
+        <StatusBar style={themeName === 'light' ? 'dark' : 'light'} translucent />
+        <ActivityIndicator color={colors.accent} size="large" />
+        <Text style={[styles.bootText, { color: colors.inkSecondary }]}>
+          Connecting to Chattingo
+        </Text>
       </View>
     );
   }
 
   if (!token || !currentUser) {
     return (
-      <View style={{ flex: 1, backgroundColor: COLORS.bgBase }}>
-        <StatusBar style="light" translucent />
+      <View style={{ flex: 1, backgroundColor: colors.bgBase }}>
+        <StatusBar style={themeName === 'light' ? 'dark' : 'light'} translucent />
         <AuthScreen
           initialApiUrl={apiUrl}
+          colors={colors}
           onAuthenticated={async ({ token: nextToken, apiUrl: nextUrl }) => {
             setShowWelcome(true);
             await saveToken(nextToken);
@@ -434,8 +585,11 @@ function AppInner() {
     );
   }
 
-  const activeServer = servers.find((s) => s.id === activeServerId) || servers[0];
-  const serverChannels = channels.filter((c) => c.serverId === activeServer?.id);
+  const activeServer =
+    activeServerId === 'home'
+      ? null
+      : servers.find((s) => s.id === activeServerId) || servers[0];
+  const serverChannels = channels.filter((c) => c.serverId === (activeServerId === 'home' ? 'home' : activeServer?.id));
   const activeChannel =
     channels.find((c) => c.id === activeChannelId) ||
     serverChannels.find((c) => c.kind !== 'voice') ||
@@ -444,15 +598,55 @@ function AppInner() {
     ? channels.find((c) => c.id === activeVoiceId)
     : null;
   const messages = messagesMap[activeChannel?.id] || [];
+  const pinnedCount = messages.filter((m) => m.pinned).length;
+
+  const activePartnerId =
+    activeChannel?.kind === 'dm'
+      ? activeChannel.dmUsers?.find((id) => id !== currentUser.id)
+      : null;
+  const activeHeaderTitle =
+    activeChannel?.kind === 'dm'
+      ? usersMap[activePartnerId]?.name || activeChannel.name
+      : activeChannel?.name || 'general';
+
+  const handleSelectServer = (srvId) => {
+    setActiveServerId(srvId);
+    const ch = channels.find((c) => c.serverId === srvId && c.kind !== 'voice');
+    if (ch) setActiveChannelId(ch.id);
+  };
+
+  const handleSelectChannel = (channelId) => {
+    const ch = channels.find((c) => c.id === channelId);
+    if (!ch) return;
+    setReplyTarget(null);
+    setActiveServerId(ch.serverId);
+    setActiveChannelId(ch.id);
+  };
+
+  const handleStartDm = async (member) => {
+    try {
+      const dm = await mobileApi.createDm(apiUrl, member.id);
+      setChannels((prev) => (prev.some((c) => c.id === dm.id) ? prev : [...prev, dm]));
+      setMessagesMap((prev) => ({ ...prev, [dm.id]: prev[dm.id] || [] }));
+      setActiveServerId('home');
+      setActiveChannelId(dm.id);
+      setNotice(`Direct message with ${member.name}`);
+      setTimeout(() => setNotice(''), 2500);
+    } catch (err) {
+      Alert.alert('Direct Message', err.message || 'Could not start direct message');
+    }
+  };
 
   const handleSend = () => {
     const clean = draft.trim();
     if (!clean || !activeChannel || !socketRef.current) return;
 
-    Animated.sequence([
-      Animated.timing(sendScale, { toValue: 0.85, duration: 70, useNativeDriver: true }),
-      Animated.spring(sendScale, { toValue: 1, friction: 4, useNativeDriver: true }),
-    ]).start();
+    if (!reducedMotion) {
+      Animated.sequence([
+        Animated.timing(sendScale, { toValue: 0.85, duration: 70, useNativeDriver: true }),
+        Animated.spring(sendScale, { toValue: 1, friction: 4, useNativeDriver: true }),
+      ]).start();
+    }
 
     socketRef.current.emit('message:send', {
       channelId: activeChannel.id,
@@ -474,6 +668,28 @@ function AppInner() {
     const existing = msg?.reactions?.find((r) => r.key === key);
     const delta = existing?.active ? -1 : 1;
     socketRef.current?.emit('message:react', { messageId: msgId, key, label: key, delta });
+  };
+
+  const handleTogglePinMessage = (msgId) => {
+    socketRef.current?.emit('message:pin', { messageId: msgId });
+  };
+
+  const handleTogglePinChannel = async (channelId) => {
+    try {
+      const updated = await mobileApi.togglePinChannel(apiUrl, channelId);
+      setChannels((prev) => prev.map((c) => (c.id === updated.id ? { ...c, pinned: updated.pinned } : c)));
+    } catch (err) {
+      Alert.alert('Error', err.message);
+    }
+  };
+
+  const handleCycleStatus = () => {
+    const next = STATUS_CYCLE[(STATUS_CYCLE.indexOf(userStatus) + 1) % STATUS_CYCLE.length];
+    setUserStatus(next);
+    setUsersMap((prev) =>
+      prev[currentUser.id] ? { ...prev, [currentUser.id]: { ...prev[currentUser.id], status: next } } : prev
+    );
+    socketRef.current?.emit('status:change', { status: next });
   };
 
   const handleCreateServer = async () => {
@@ -506,27 +722,86 @@ function AppInner() {
   };
 
   const handleCreateChannel = async () => {
-    const slug = newChannelName
-      .trim()
-      .toLowerCase()
-      .replace(/\s+/g, '-')
-      .replace(/[^a-z0-9-]/g, '');
-    if (slug.length < 2 || !activeServer) return;
+    const targetSrv = activeServer || servers[0];
+    if (!targetSrv) return;
+    const slug =
+      newChannelKind === 'voice'
+        ? newChannelName.trim().slice(0, 24)
+        : newChannelName
+            .trim()
+            .toLowerCase()
+            .replace(/\s+/g, '-')
+            .replace(/[^a-z0-9-]/g, '');
+    if (slug.length < 2) return;
     try {
       const ch = await mobileApi.createChannel(apiUrl, {
-        serverId: activeServer.id,
+        serverId: targetSrv.id,
         name: slug,
-        kind: 'text',
-        description: `Channel in ${activeServer.name}`,
+        kind: newChannelKind,
+        description: `${newChannelKind === 'voice' ? 'Voice room' : 'Channel'} in ${targetSrv.name}`,
       });
       setChannels((prev) => (prev.some((c) => c.id === ch.id) ? prev : [...prev, ch]));
-      setMessagesMap((prev) => ({ ...prev, [ch.id]: [] }));
-      setActiveChannelId(ch.id);
+      if (ch.kind === 'text') {
+        setMessagesMap((prev) => ({ ...prev, [ch.id]: [] }));
+        setActiveServerId(targetSrv.id);
+        setActiveChannelId(ch.id);
+      }
       setNewChannelName('');
       setCreateChannelOpen(false);
     } catch (err) {
       Alert.alert('Error', err.message);
     }
+  };
+
+  const handleDeleteChannel = (ch) => {
+    Alert.alert(`Delete #${ch.name}?`, 'This permanently deletes the channel and its messages.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await mobileApi.deleteChannel(apiUrl, ch.id);
+            const rem = channels.filter((c) => c.id !== ch.id);
+            setChannels(rem);
+            if (activeChannelId === ch.id) {
+              const fallback = rem.find((c) => c.serverId === ch.serverId && c.kind !== 'voice') || rem[0];
+              if (fallback) setActiveChannelId(fallback.id);
+            }
+          } catch (err) {
+            Alert.alert('Delete Channel', err.message);
+          }
+        },
+      },
+    ]);
+  };
+
+  const handleDeleteServer = (srv) => {
+    Alert.alert(`Delete ${srv.name}?`, 'This permanently deletes the server and all its channels.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete Server',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await mobileApi.deleteServer(apiUrl, srv.id);
+            const remServers = servers.filter((s) => s.id !== srv.id);
+            const remChannels = channels.filter((c) => c.serverId !== srv.id);
+            setServers(remServers);
+            setChannels(remChannels);
+            if (remServers[0]) {
+              setActiveServerId(remServers[0].id);
+              const ch = remChannels.find((c) => c.serverId === remServers[0].id && c.kind !== 'voice');
+              if (ch) setActiveChannelId(ch.id);
+            } else {
+              setActiveServerId('home');
+            }
+          } catch (err) {
+            Alert.alert('Delete Server', err.message);
+          }
+        },
+      },
+    ]);
   };
 
   const handleToggleVoice = async (vc) => {
@@ -547,7 +822,7 @@ function AppInner() {
   const handleDeleteUser = (user) => {
     Alert.alert(
       `Delete ${user.name}?`,
-      'This permanently deletes their account and messages.',
+      'This permanently deletes your account and messages.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -568,48 +843,84 @@ function AppInner() {
 
   const topPad = Math.max(insets.top, 8);
   const bottomPad = Math.max(insets.bottom, 10);
+  const otherMembers = Object.values(usersMap).filter((u) => u.id !== currentUser.id);
 
   return (
-    <View style={styles.container} {...edgeSwipeResponder.panHandlers}>
-      <StatusBar style="light" translucent />
+    <View
+      style={[styles.container, { backgroundColor: colors.bgBase }]}
+      {...edgeSwipeResponder.panHandlers}
+    >
+      <StatusBar style={themeName === 'light' ? 'dark' : 'light'} translucent />
 
       {/* Top Bar */}
-      <View style={[styles.topbar, { paddingTop: topPad, height: 52 + topPad }]}>
+      <View
+        style={[
+          styles.topbar,
+          {
+            paddingTop: topPad,
+            height: 52 + topPad,
+            backgroundColor: colors.bgDeep,
+            borderBottomColor: colors.hairline,
+          },
+        ]}
+      >
         <Pressable onPress={() => setDrawerOpen(true)} style={styles.iconBtn} hitSlop={6}>
-          <Menu size={20} color={COLORS.inkPrimary} />
+          <Menu size={20} color={colors.inkPrimary} />
         </Pressable>
+
         <View style={styles.topTitleWrap}>
-          <Hash size={17} color={COLORS.accent} />
-          <Text style={styles.topTitle} numberOfLines={1}>
-            {activeChannel?.name || 'general'}
+          {activeChannel?.kind === 'dm' ? (
+            <MessageSquare size={16} color={colors.accent} />
+          ) : (
+            <Hash size={17} color={colors.accent} />
+          )}
+          <Text style={[styles.topTitle, { color: colors.inkPrimary }]} numberOfLines={1}>
+            {activeHeaderTitle}
           </Text>
         </View>
-        {activeVoiceId ? (
-          <Pressable
-            onPress={() => {
-              const next = !muted;
-              setMuted(next);
-              voiceRef.current?.setMuted(next);
-            }}
-            style={[styles.voiceBadge, muted && { backgroundColor: COLORS.negativeSoft }]}
-            hitSlop={6}
-          >
-            {muted ? <MicOff size={15} color={COLORS.negative} /> : <Mic size={15} color={COLORS.positive} />}
-          </Pressable>
-        ) : null}
-        <Pressable onPress={() => setMembersOpen(true)} style={styles.iconBtn} hitSlop={6}>
-          <Users size={18} color={COLORS.inkPrimary} />
+
+        <Pressable onPress={() => setSearchOpen(true)} style={styles.iconBtn} hitSlop={6}>
+          <Search size={18} color={colors.inkPrimary} />
         </Pressable>
-        <Pressable onPress={handleLogout} style={styles.iconBtn} hitSlop={6}>
-          <LogOut size={18} color={COLORS.negative} />
+
+        <Pressable
+          onPress={() => {
+            setSettingsTab('pinned');
+            setSettingsOpen(true);
+          }}
+          style={[styles.pinBadgeBtn, { backgroundColor: colors.bgRaised, borderColor: colors.hairline }]}
+          hitSlop={6}
+        >
+          <Pin size={14} color={colors.accent} />
+          <Text style={[styles.pinBadgeCount, { color: colors.inkPrimary }]}>{pinnedCount}</Text>
+        </Pressable>
+
+        <Pressable
+          onPress={() => {
+            setSettingsTab('appearance');
+            setSettingsOpen(true);
+          }}
+          style={styles.iconBtn}
+          hitSlop={6}
+        >
+          <SlidersHorizontal size={18} color={colors.inkPrimary} />
+        </Pressable>
+
+        <Pressable onPress={() => setMembersOpen(true)} style={styles.iconBtn} hitSlop={6}>
+          <Users size={18} color={colors.inkPrimary} />
         </Pressable>
       </View>
 
       {activeVoiceChannel ? (
-        <View style={styles.voiceBar}>
+        <View
+          style={[
+            styles.voiceBar,
+            { backgroundColor: colors.bgCard, borderBottomColor: colors.hairline },
+          ]}
+        >
           <View style={styles.voiceBarInfo}>
-            <View style={styles.voiceDot} />
-            <Text style={styles.voiceBarText} numberOfLines={1}>
+            <View style={[styles.voiceDot, { backgroundColor: colors.positive }]} />
+            <Text style={[styles.voiceBarText, { color: colors.positive }]} numberOfLines={1}>
               Voice · {activeVoiceChannel.name} ({(voiceRooms[activeVoiceChannel.id] || []).length} live)
             </Text>
           </View>
@@ -620,10 +931,17 @@ function AppInner() {
                 setMuted(next);
                 voiceRef.current?.setMuted(next);
               }}
-              style={[styles.voiceCtrlBtn, muted && styles.voiceCtrlDanger]}
+              style={[
+                styles.voiceCtrlBtn,
+                { backgroundColor: muted ? colors.negativeSoft : colors.bgRaised },
+              ]}
               hitSlop={6}
             >
-              {muted ? <MicOff size={15} color={COLORS.negative} /> : <Mic size={15} color={COLORS.inkPrimary} />}
+              {muted ? (
+                <MicOff size={15} color={colors.negative} />
+              ) : (
+                <Mic size={15} color={colors.inkPrimary} />
+              )}
             </Pressable>
             <Pressable
               onPress={() => {
@@ -631,29 +949,32 @@ function AppInner() {
                 setDeafened(next);
                 voiceRef.current?.setDeafened(next);
               }}
-              style={[styles.voiceCtrlBtn, deafened && styles.voiceCtrlDanger]}
+              style={[
+                styles.voiceCtrlBtn,
+                { backgroundColor: deafened ? colors.negativeSoft : colors.bgRaised },
+              ]}
               hitSlop={6}
             >
               {deafened ? (
-                <HeadphoneOff size={15} color={COLORS.negative} />
+                <HeadphoneOff size={15} color={colors.negative} />
               ) : (
-                <Headphones size={15} color={COLORS.inkPrimary} />
+                <Headphones size={15} color={colors.inkPrimary} />
               )}
             </Pressable>
             <Pressable
               onPress={handleLeaveVoice}
-              style={[styles.voiceCtrlBtn, styles.voiceCtrlDanger]}
+              style={[styles.voiceCtrlBtn, { backgroundColor: colors.negativeSoft }]}
               hitSlop={6}
             >
-              <PhoneOff size={15} color={COLORS.negative} />
+              <PhoneOff size={15} color={colors.negative} />
             </Pressable>
           </View>
         </View>
       ) : null}
 
       {notice ? (
-        <View style={styles.noticeBanner}>
-          <Text style={styles.noticeText}>{notice}</Text>
+        <View style={[styles.noticeBanner, { backgroundColor: colors.accentSoft }]}>
+          <Text style={[styles.noticeText, { color: colors.accent }]}>{notice}</Text>
         </View>
       ) : null}
 
@@ -677,36 +998,65 @@ function AppInner() {
               msg={item}
               sender={usersMap[item.senderId]}
               isMe={item.senderId === currentUser.id}
+              colors={colors}
+              compactMode={compactMode}
+              reducedMotion={reducedMotion}
               onReply={setReplyTarget}
               onReact={handleReact}
+              onTogglePin={handleTogglePinMessage}
               onDelete={(m) => socketRef.current?.emit('message:delete', { messageId: m.id })}
             />
           )}
           ListEmptyComponent={
             <View style={styles.emptyWrap}>
-              <Text style={styles.emptyText}>No messages in #{activeChannel?.name} yet</Text>
+              <Text style={[styles.emptyText, { color: colors.inkMuted }]}>
+                No messages in {activeChannel?.kind === 'dm' ? activeHeaderTitle : `#${activeHeaderTitle}`} yet
+              </Text>
             </View>
           }
         />
 
         {typingName ? (
-          <Text style={styles.typingLine}>{typingName} is typing...</Text>
+          <Text style={[styles.typingLine, { color: colors.inkMuted }]}>
+            {typingName} is typing...
+          </Text>
         ) : null}
 
         {replyTarget ? (
-          <View style={styles.replyBanner}>
-            <Text style={styles.replyBannerText} numberOfLines={1}>
+          <View
+            style={[
+              styles.replyBanner,
+              { backgroundColor: colors.bgCard, borderColor: colors.hairline },
+            ]}
+          >
+            <Text style={[styles.replyBannerText, { color: colors.inkSecondary }]} numberOfLines={1}>
               Replying to {usersMap[replyTarget.senderId]?.name || 'Member'}: {replyTarget.text}
             </Text>
             <Pressable onPress={() => setReplyTarget(null)} hitSlop={8}>
-              <X size={16} color={COLORS.inkMuted} />
+              <X size={16} color={colors.inkMuted} />
             </Pressable>
           </View>
         ) : null}
 
-        <View style={[styles.composerRow, { paddingBottom: bottomPad }]}>
+        <View
+          style={[
+            styles.composerRow,
+            {
+              paddingBottom: bottomPad,
+              borderTopColor: colors.hairline,
+              backgroundColor: colors.bgDeep,
+            },
+          ]}
+        >
           <TextInput
-            style={styles.composerInput}
+            style={[
+              styles.composerInput,
+              {
+                backgroundColor: colors.bgCard,
+                borderColor: colors.hairlineStrong,
+                color: colors.inkPrimary,
+              },
+            ]}
             value={draft}
             onChangeText={(val) => {
               setDraft(val);
@@ -716,164 +1066,192 @@ function AppInner() {
                 });
               }
             }}
-            placeholder={`Message #${activeChannel?.name || 'channel'}`}
-            placeholderTextColor={COLORS.inkMuted}
+            placeholder={
+              activeChannel?.kind === 'dm'
+                ? `Message @${activeHeaderTitle}`
+                : `Message #${activeHeaderTitle}`
+            }
+            placeholderTextColor={colors.inkMuted}
           />
           <Animated.View style={{ transform: [{ scale: sendScale }] }}>
             <Pressable
               onPress={handleSend}
-              style={[styles.sendBtn, !draft.trim() && styles.sendBtnDisabled]}
+              style={[
+                styles.sendBtn,
+                { backgroundColor: draft.trim() ? colors.accent : colors.bgRaised },
+              ]}
               disabled={!draft.trim()}
             >
-              <ArrowUp size={18} color={draft.trim() ? COLORS.accentInk : COLORS.inkMuted} />
+              <ArrowUp size={18} color={draft.trim() ? colors.accentInk : colors.inkMuted} />
             </Pressable>
           </Animated.View>
         </View>
       </KeyboardAvoidingView>
 
-      {/* Servers & Channels Modal Drawer */}
-      <Modal
+      {/* Left-to-Right Sliding Sidebar */}
+      <LeftDrawer
         visible={drawerOpen}
-        animationType="slide"
+        onClose={() => setDrawerOpen(false)}
+        insets={insets}
+        colors={colors}
+        reducedMotion={reducedMotion}
+        currentUser={currentUser}
+        userStatus={userStatus}
+        servers={servers}
+        channels={channels}
+        usersMap={usersMap}
+        activeServerId={activeServerId}
+        activeServer={activeServer}
+        activeChannelId={activeChannel?.id}
+        activeVoiceId={activeVoiceId}
+        voiceRooms={voiceRooms}
+        muted={muted}
+        deafened={deafened}
+        onSelectServer={handleSelectServer}
+        onSelectChannel={handleSelectChannel}
+        onToggleVoice={handleToggleVoice}
+        onOpenCreateServer={() => setCreateServerOpen(true)}
+        onOpenCreateChannel={() => setCreateChannelOpen(true)}
+        onOpenSearch={() => setSearchOpen(true)}
+        onOpenDmPicker={() => setDmPickerOpen(true)}
+        onOpenSettings={() => {
+          setSettingsTab('appearance');
+          setSettingsOpen(true);
+        }}
+        onCycleStatus={handleCycleStatus}
+        onToggleMuted={() => {
+          const next = !muted;
+          setMuted(next);
+          voiceRef.current?.setMuted(next);
+        }}
+        onToggleDeafened={() => {
+          const next = !deafened;
+          setDeafened(next);
+          voiceRef.current?.setDeafened(next);
+        }}
+      />
+
+      {/* Members Online / Offline Sheet */}
+      <MembersSheet
+        visible={membersOpen}
+        onClose={() => setMembersOpen(false)}
+        insets={insets}
+        colors={colors}
+        usersMap={usersMap}
+        currentUser={currentUser}
+        onStartDm={handleStartDm}
+        onCycleStatus={handleCycleStatus}
+        onDeleteUser={handleDeleteUser}
+      />
+
+      {/* Quick Search Modal */}
+      <SearchModal
+        visible={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        insets={insets}
+        colors={colors}
+        channels={channels}
+        servers={servers}
+        usersMap={usersMap}
+        messagesMap={messagesMap}
+        currentUserId={currentUser.id}
+        onSelectChannel={handleSelectChannel}
+        onStartDm={handleStartDm}
+      />
+
+      {/* Settings Modal (Pinned, Thread Tool, Appearance & Motion, Server/Channel Delete & Logout) */}
+      <SettingsModal
+        visible={settingsOpen}
+        initialTab={settingsTab}
+        onClose={() => setSettingsOpen(false)}
+        insets={insets}
+        colors={colors}
+        currentUser={currentUser}
+        userStatus={userStatus}
+        activeServer={activeServer}
+        activeChannel={activeChannel}
+        messages={messages}
+        usersMap={usersMap}
+        dbMode={dbMode}
+        themeName={themeName}
+        reducedMotion={reducedMotion}
+        compactMode={compactMode}
+        onToggleTheme={() => updatePref({ theme: themeName === 'dark' ? 'light' : 'dark' })}
+        onToggleReducedMotion={() => updatePref({ reducedMotion: !reducedMotion })}
+        onToggleCompactMode={() => updatePref({ compactMode: !compactMode })}
+        onTogglePinMessage={handleTogglePinMessage}
+        onTogglePinChannel={handleTogglePinChannel}
+        onReplyToMessage={setReplyTarget}
+        onOpenNewChannel={() => setCreateChannelOpen(true)}
+        onDeleteChannel={handleDeleteChannel}
+        onDeleteServer={handleDeleteServer}
+        onDeleteAccount={handleDeleteUser}
+        onCycleStatus={handleCycleStatus}
+        onLogout={handleLogout}
+      />
+
+      {/* Start New DM Picker Modal */}
+      <Modal
+        visible={dmPickerOpen}
+        animationType="fade"
         transparent
         statusBarTranslucent
-        onRequestClose={() => setDrawerOpen(false)}
+        onRequestClose={() => setDmPickerOpen(false)}
       >
-        <View style={styles.drawerOverlay}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setDrawerOpen(false)} />
-          <View style={[styles.drawerSheet, { paddingBottom: bottomPad }]}>
-            <View style={styles.drawerHead}>
-              <Text style={styles.drawerTitle}>{activeServer?.name || 'Chattingo'}</Text>
-              <Pressable onPress={() => setDrawerOpen(false)} style={styles.iconBtn} hitSlop={8}>
-                <X size={18} color={COLORS.inkPrimary} />
+        <View style={[styles.modalBackdrop, { backgroundColor: colors.scrim }]}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setDmPickerOpen(false)} />
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: colors.bgCard, borderColor: colors.hairlineStrong },
+            ]}
+          >
+            <View style={styles.modalHead}>
+              <Text style={[styles.modalTitle, { color: colors.inkPrimary }]}>
+                New Direct Message
+              </Text>
+              <Pressable onPress={() => setDmPickerOpen(false)} hitSlop={8}>
+                <X size={18} color={colors.inkSecondary} />
               </Pressable>
             </View>
-
-            <View style={styles.drawerBody}>
-              {/* Server Rail */}
-              <ScrollView style={styles.mobileRail} showsVerticalScrollIndicator={false}>
-                {servers.map((srv) => {
-                  const active = srv.id === activeServer?.id;
-                  return (
-                    <Pressable
-                      key={srv.id}
-                      onPress={() => {
-                        setActiveServerId(srv.id);
-                        const ch = channels.find(
-                          (c) => c.serverId === srv.id && c.kind !== 'voice'
-                        );
-                        if (ch) setActiveChannelId(ch.id);
-                      }}
+            <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
+              {otherMembers.length === 0 ? (
+                <Text style={[styles.emptyText, { color: colors.inkMuted }]}>
+                  No other users online yet.
+                </Text>
+              ) : (
+                otherMembers.map((u) => (
+                  <Pressable
+                    key={u.id}
+                    onPress={() => {
+                      setDmPickerOpen(false);
+                      handleStartDm(u);
+                    }}
+                    style={[
+                      styles.dmPickRow,
+                      { borderBottomColor: colors.hairline },
+                    ]}
+                  >
+                    <View
                       style={[
-                        styles.railCircle,
-                        active && { backgroundColor: srv.color, borderRadius: 14 },
+                        styles.avatarBox,
+                        { backgroundColor: colors.bgBase, borderColor: u.tone || colors.accent },
                       ]}
                     >
-                      <Text style={[styles.railText, active && { color: COLORS.accentInk }]}>
-                        {srv.initials}
+                      <Text style={[styles.avatarText, { color: colors.inkPrimary }]}>
+                        {u.initials}
                       </Text>
-                    </Pressable>
-                  );
-                })}
-                <Pressable
-                  onPress={() => setCreateServerOpen(true)}
-                  style={[styles.railCircle, styles.railAdd]}
-                >
-                  <Plus size={18} color={COLORS.positive} />
-                </Pressable>
-              </ScrollView>
-
-              {/* Channel List */}
-              <ScrollView style={styles.mobileChannels} showsVerticalScrollIndicator={false}>
-                <View style={styles.chSectionRow}>
-                  <Text style={styles.chSectionLabel}>Text channels</Text>
-                  <Pressable onPress={() => setCreateChannelOpen(true)} hitSlop={8}>
-                    <Plus size={16} color={COLORS.inkSecondary} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.msgAuthor, { color: colors.inkPrimary }]}>{u.name}</Text>
+                      <Text style={[styles.msgTime, { color: colors.inkMuted }]}>
+                        {u.status || 'online'}
+                      </Text>
+                    </View>
+                    <MessageSquare size={16} color={colors.accent} />
                   </Pressable>
-                </View>
-
-                {serverChannels
-                  .filter((c) => c.kind !== 'voice')
-                  .map((ch) => (
-                    <Pressable
-                      key={ch.id}
-                      onPress={() => {
-                        setActiveChannelId(ch.id);
-                        setDrawerOpen(false);
-                      }}
-                      style={[styles.chRow, ch.id === activeChannel?.id && styles.chRowActive]}
-                    >
-                      <Hash size={15} color={ch.id === activeChannel?.id ? COLORS.accent : COLORS.inkMuted} />
-                      <Text style={styles.chName}>{ch.name}</Text>
-                    </Pressable>
-                  ))}
-
-                <Text style={[styles.chSectionLabel, { marginTop: 16 }]}>Voice channels</Text>
-                {serverChannels
-                  .filter((c) => c.kind === 'voice')
-                  .map((vc) => {
-                    const joined = activeVoiceId === vc.id;
-                    const peers = voiceRooms[vc.id] || [];
-                    return (
-                      <View key={vc.id}>
-                        <Pressable
-                          onPress={() => handleToggleVoice(vc)}
-                          style={[styles.chRow, joined && styles.chRowActive]}
-                        >
-                          <Volume2 size={15} color={joined ? COLORS.positive : COLORS.inkMuted} />
-                          <Text style={styles.chName}>{vc.name}</Text>
-                          {joined ? <Text style={styles.liveTag}>Connected</Text> : null}
-                        </Pressable>
-                        {peers.map((p) => (
-                          <Text key={p.socketId} style={styles.voicePeerLine}>
-                            • {usersMap[p.userId]?.name || 'Member'}
-                          </Text>
-                        ))}
-                      </View>
-                    );
-                  })}
-              </ScrollView>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Members Modal */}
-      <Modal
-        visible={membersOpen}
-        animationType="slide"
-        transparent
-        statusBarTranslucent
-        onRequestClose={() => setMembersOpen(false)}
-      >
-        <View style={styles.drawerOverlay}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setMembersOpen(false)} />
-          <View style={[styles.drawerSheet, { paddingBottom: bottomPad }]}>
-            <View style={styles.drawerHead}>
-              <Text style={styles.drawerTitle}>Members ({Object.keys(usersMap).length})</Text>
-              <Pressable onPress={() => setMembersOpen(false)} style={styles.iconBtn} hitSlop={8}>
-                <X size={18} color={COLORS.inkPrimary} />
-              </Pressable>
-            </View>
-            <ScrollView style={{ padding: 16 }} showsVerticalScrollIndicator={false}>
-              {Object.values(usersMap).map((m) => (
-                <View key={m.id} style={styles.memberRow}>
-                  <View style={[styles.avatarBox, { borderColor: m.tone || COLORS.accent }]}>
-                    <Text style={styles.avatarText}>{m.initials}</Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.msgAuthor}>
-                      {m.name} {m.isGuest ? '(Guest)' : ''}
-                    </Text>
-                    <Text style={styles.memberStatus}>{m.status}</Text>
-                  </View>
-                  {m.id === currentUser.id ? (
-                    <Pressable onPress={() => handleDeleteUser(m)} style={styles.iconBtn} hitSlop={8}>
-                      <Trash2 size={16} color={COLORS.negative} />
-                    </Pressable>
-                  ) : null}
-                </View>
-              ))}
+                ))
+              )}
             </ScrollView>
           </View>
         </View>
@@ -887,16 +1265,28 @@ function AppInner() {
         statusBarTranslucent
         onRequestClose={() => setCreateServerOpen(false)}
       >
-        <View style={styles.modalBackdrop}>
+        <View style={[styles.modalBackdrop, { backgroundColor: colors.scrim }]}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setCreateServerOpen(false)} />
-          <View style={styles.modalCard}>
-            <Text style={styles.drawerTitle}>Create a server</Text>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: colors.bgCard, borderColor: colors.hairlineStrong },
+            ]}
+          >
+            <Text style={[styles.modalTitle, { color: colors.inkPrimary }]}>Create a server</Text>
             <TextInput
-              style={styles.modalInput}
+              style={[
+                styles.modalInput,
+                {
+                  backgroundColor: colors.bgBase,
+                  borderColor: colors.hairlineStrong,
+                  color: colors.inkPrimary,
+                },
+              ]}
               value={newServerName}
               onChangeText={setNewServerName}
               placeholder="Server name"
-              placeholderTextColor={COLORS.inkMuted}
+              placeholderTextColor={colors.inkMuted}
             />
             <View style={styles.swatchRow}>
               {SERVER_COLORS.map((hex) => (
@@ -906,24 +1296,30 @@ function AppInner() {
                   style={[
                     styles.swatch,
                     { backgroundColor: hex },
-                    newServerColor === hex && { borderColor: COLORS.inkPrimary, borderWidth: 2 },
+                    newServerColor === hex && { borderColor: colors.inkPrimary, borderWidth: 2 },
                   ]}
                 />
               ))}
             </View>
             <View style={styles.modalBtnRow}>
-              <Pressable onPress={() => setCreateServerOpen(false)} style={styles.secBtn}>
-                <Text style={styles.secBtnText}>Cancel</Text>
+              <Pressable
+                onPress={() => setCreateServerOpen(false)}
+                style={[styles.secBtn, { backgroundColor: colors.bgRaised }]}
+              >
+                <Text style={[styles.secBtnText, { color: colors.inkPrimary }]}>Cancel</Text>
               </Pressable>
-              <Pressable onPress={handleCreateServer} style={styles.primBtn}>
-                <Text style={styles.primBtnText}>Create</Text>
+              <Pressable
+                onPress={handleCreateServer}
+                style={[styles.primBtn, { backgroundColor: colors.accent }]}
+              >
+                <Text style={[styles.primBtnText, { color: colors.accentInk }]}>Create</Text>
               </Pressable>
             </View>
           </View>
         </View>
       </Modal>
 
-      {/* Create Channel Modal */}
+      {/* Create Channel Modal (Text or Voice) */}
       <Modal
         visible={createChannelOpen}
         animationType="fade"
@@ -931,24 +1327,66 @@ function AppInner() {
         statusBarTranslucent
         onRequestClose={() => setCreateChannelOpen(false)}
       >
-        <View style={styles.modalBackdrop}>
+        <View style={[styles.modalBackdrop, { backgroundColor: colors.scrim }]}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setCreateChannelOpen(false)} />
-          <View style={styles.modalCard}>
-            <Text style={styles.drawerTitle}>Create channel</Text>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: colors.bgCard, borderColor: colors.hairlineStrong },
+            ]}
+          >
+            <Text style={[styles.modalTitle, { color: colors.inkPrimary }]}>Create channel</Text>
+            <View style={[styles.kindRow, { backgroundColor: colors.bgBase, borderColor: colors.hairline }]}>
+              {[
+                { id: 'text', label: 'Text channel' },
+                { id: 'voice', label: 'Voice channel' },
+              ].map((k) => (
+                <Pressable
+                  key={k.id}
+                  onPress={() => setNewChannelKind(k.id)}
+                  style={[
+                    styles.kindBtn,
+                    newChannelKind === k.id && { backgroundColor: colors.bgRaised },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.kindText,
+                      { color: newChannelKind === k.id ? colors.inkPrimary : colors.inkMuted },
+                    ]}
+                  >
+                    {k.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
             <TextInput
-              style={styles.modalInput}
+              style={[
+                styles.modalInput,
+                {
+                  backgroundColor: colors.bgBase,
+                  borderColor: colors.hairlineStrong,
+                  color: colors.inkPrimary,
+                },
+              ]}
               value={newChannelName}
               onChangeText={setNewChannelName}
-              placeholder="channel-name"
-              placeholderTextColor={COLORS.inkMuted}
-              autoCapitalize="none"
+              placeholder={newChannelKind === 'voice' ? 'Team Lounge' : 'channel-name'}
+              placeholderTextColor={colors.inkMuted}
+              autoCapitalize={newChannelKind === 'voice' ? 'words' : 'none'}
             />
             <View style={styles.modalBtnRow}>
-              <Pressable onPress={() => setCreateChannelOpen(false)} style={styles.secBtn}>
-                <Text style={styles.secBtnText}>Cancel</Text>
+              <Pressable
+                onPress={() => setCreateChannelOpen(false)}
+                style={[styles.secBtn, { backgroundColor: colors.bgRaised }]}
+              >
+                <Text style={[styles.secBtnText, { color: colors.inkPrimary }]}>Cancel</Text>
               </Pressable>
-              <Pressable onPress={handleCreateChannel} style={styles.primBtn}>
-                <Text style={styles.primBtnText}>Create</Text>
+              <Pressable
+                onPress={handleCreateChannel}
+                style={[styles.primBtn, { backgroundColor: colors.accent }]}
+              >
+                <Text style={[styles.primBtnText, { color: colors.accentInk }]}>Create</Text>
               </Pressable>
             </View>
           </View>
@@ -966,6 +1404,7 @@ function AppInner() {
         {currentUser ? (
           <MobileWelcomeOverlay
             userName={currentUser.name}
+            colors={colors}
             onDone={() => setShowWelcome(false)}
           />
         ) : null}
@@ -983,107 +1422,93 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bgBase },
-  centerBoot: { flex: 1, backgroundColor: COLORS.bgBase, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  bootText: { color: COLORS.inkSecondary, fontSize: 13 },
+  container: { flex: 1 },
+  centerBoot: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
+  bootText: { fontSize: 13 },
   topbar: {
-    height: 56,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.hairline,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: COLORS.bgDeep,
+    gap: 4,
   },
-  iconBtn: { width: 40, height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  topTitleWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
-  topTitle: { color: COLORS.inkPrimary, fontSize: 16, fontWeight: '600' },
-  voiceBadge: {
-    paddingHorizontal: 10,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: COLORS.positiveSoft,
+  iconBtn: { width: 38, height: 38, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  topTitleWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  topTitle: { fontSize: 15, fontWeight: '700' },
+  pinBadgeBtn: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    height: 30,
+    borderRadius: 8,
+    borderWidth: 1,
   },
+  pinBadgeCount: { fontSize: 12, fontWeight: '700' },
   voiceBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 14,
     paddingVertical: 8,
-    backgroundColor: COLORS.bgCard,
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.hairline,
     gap: 10,
   },
   voiceBarInfo: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  voiceDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.positive },
-  voiceBarText: { color: COLORS.positive, fontSize: 13, fontWeight: '600', flex: 1 },
+  voiceDot: { width: 8, height: 8, borderRadius: 4 },
+  voiceBarText: { fontSize: 13, fontWeight: '600', flex: 1 },
   voiceBarActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   voiceCtrlBtn: {
     width: 34,
     height: 34,
     borderRadius: 8,
-    backgroundColor: COLORS.bgRaised,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  voiceCtrlDanger: { backgroundColor: COLORS.negativeSoft },
-  noticeBanner: { backgroundColor: COLORS.accentSoft, padding: 8, alignItems: 'center' },
-  noticeText: { color: COLORS.accent, fontSize: 12 },
+  noticeBanner: { padding: 8, alignItems: 'center' },
+  noticeText: { fontSize: 12, fontWeight: '600' },
   streamList: { padding: 14, gap: 10 },
   msgCard: {
-    backgroundColor: COLORS.bgCard,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: COLORS.hairline,
-    padding: 12,
-    gap: 8,
   },
-  msgCardMine: { backgroundColor: COLORS.bgRaised },
   msgHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   avatarBox: {
     width: 28,
     height: 28,
     borderRadius: 8,
-    backgroundColor: COLORS.bgDeep,
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: { color: COLORS.inkPrimary, fontSize: 11, fontWeight: '600' },
-  msgAuthor: { color: COLORS.inkPrimary, fontSize: 13, fontWeight: '600' },
-  msgTime: { color: COLORS.inkMuted, fontSize: 11 },
+  avatarText: { fontSize: 11, fontWeight: '600' },
+  msgAuthor: { fontSize: 13, fontWeight: '600' },
+  msgTime: { fontSize: 11 },
   pinPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    backgroundColor: COLORS.accentSoft,
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
   },
-  pinPillText: { color: COLORS.accent, fontSize: 10 },
-  msgActions: { marginLeft: 'auto', flexDirection: 'row', gap: 4 },
+  pinPillText: { fontSize: 10, fontWeight: '600' },
+  msgActions: { marginLeft: 'auto', flexDirection: 'row', gap: 2 },
   miniAction: {
-    padding: 6,
-    minWidth: 30,
-    minHeight: 30,
+    padding: 5,
+    minWidth: 28,
+    minHeight: 28,
     alignItems: 'center',
     justifyContent: 'center',
   },
   quoteBar: {
     borderLeftWidth: 2,
-    borderLeftColor: COLORS.accent,
     paddingLeft: 8,
     paddingVertical: 4,
-    backgroundColor: COLORS.bgBase,
     borderRadius: 4,
   },
-  quoteText: { color: COLORS.inkSecondary, fontSize: 12 },
-  msgText: { color: COLORS.inkPrimary, fontSize: 14, lineHeight: 20 },
+  quoteText: { fontSize: 12 },
+  msgText: { fontSize: 14, lineHeight: 20 },
   reactionRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   reactionPill: {
     flexDirection: 'row',
@@ -1093,149 +1518,72 @@ const styles = StyleSheet.create({
     height: 26,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: COLORS.hairline,
-    backgroundColor: COLORS.bgBase,
   },
-  reactionPillActive: { backgroundColor: COLORS.accentSoft, borderColor: COLORS.accent },
-  reactionCount: { color: COLORS.inkSecondary, fontSize: 11 },
+  reactionCount: { fontSize: 11 },
   reactionAdd: {
     width: 26,
     height: 26,
     borderRadius: 999,
     borderWidth: 1,
     borderStyle: 'dashed',
-    borderColor: COLORS.hairlineStrong,
     alignItems: 'center',
     justifyContent: 'center',
   },
   emptyWrap: { padding: 40, alignItems: 'center' },
-  emptyText: { color: COLORS.inkMuted, fontSize: 13 },
-  typingLine: { color: COLORS.inkMuted, fontSize: 12, paddingHorizontal: 16, paddingBottom: 4 },
+  emptyText: { fontSize: 13 },
+  typingLine: { fontSize: 12, paddingHorizontal: 16, paddingBottom: 4 },
   replyBanner: {
     marginHorizontal: 12,
     marginBottom: 6,
     padding: 8,
     borderRadius: 8,
-    backgroundColor: COLORS.bgCard,
     borderWidth: 1,
-    borderColor: COLORS.hairline,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
   },
-  replyBannerText: { color: COLORS.inkSecondary, fontSize: 12, flex: 1 },
+  replyBannerText: { fontSize: 12, flex: 1 },
   composerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     padding: 12,
     borderTopWidth: 1,
-    borderTopColor: COLORS.hairline,
-    backgroundColor: COLORS.bgDeep,
   },
   composerInput: {
     flex: 1,
     height: 42,
     borderRadius: 10,
-    backgroundColor: COLORS.bgCard,
     borderWidth: 1,
-    borderColor: COLORS.hairlineStrong,
     paddingHorizontal: 12,
-    color: COLORS.inkPrimary,
     fontSize: 14,
   },
   sendBtn: {
     width: 42,
     height: 42,
     borderRadius: 10,
-    backgroundColor: COLORS.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  sendBtnDisabled: { backgroundColor: COLORS.bgRaised },
-  drawerOverlay: { flex: 1, backgroundColor: 'rgba(10,9,8,0.72)', justifyContent: 'flex-end' },
-  drawerSheet: {
-    height: '82%',
-    backgroundColor: COLORS.bgDeep,
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
-    borderWidth: 1,
-    borderColor: COLORS.hairlineStrong,
-  },
-  drawerHead: {
-    height: 52,
-    paddingHorizontal: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.hairline,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  drawerTitle: { color: COLORS.inkPrimary, fontSize: 16, fontWeight: '600' },
-  drawerBody: { flex: 1, flexDirection: 'row' },
-  mobileRail: {
-    width: 68,
-    borderRightWidth: 1,
-    borderRightColor: COLORS.hairline,
-    padding: 12,
-  },
-  railCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: COLORS.bgCard,
-    borderWidth: 1,
-    borderColor: COLORS.hairline,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 10,
-  },
-  railAdd: { borderStyle: 'dashed', borderColor: COLORS.hairlineStrong },
-  railText: { color: COLORS.inkPrimary, fontSize: 13, fontWeight: '600' },
-  mobileChannels: { flex: 1, padding: 14 },
-  chSectionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
-  chSectionLabel: { color: COLORS.inkMuted, fontSize: 12, fontWeight: '600' },
-  chRow: {
-    height: 38,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 2,
-  },
-  chRowActive: { backgroundColor: COLORS.bgRaised },
-  chName: { color: COLORS.inkPrimary, fontSize: 14, flex: 1 },
-  liveTag: { color: COLORS.positive, fontSize: 11 },
-  voicePeerLine: { color: COLORS.inkSecondary, fontSize: 12, paddingLeft: 28, paddingVertical: 2 },
-  memberRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.hairline,
-  },
-  memberStatus: { color: COLORS.inkMuted, fontSize: 11, textTransform: 'capitalize' },
-  modalBackdrop: { flex: 1, backgroundColor: 'rgba(10,9,8,0.72)', justifyContent: 'center', padding: 20 },
+  modalBackdrop: { flex: 1, justifyContent: 'center', padding: 20 },
   modalCard: {
-    backgroundColor: COLORS.bgCard,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: COLORS.hairlineStrong,
     padding: 18,
     gap: 14,
   },
+  modalHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  modalTitle: { fontSize: 16, fontWeight: '700' },
   modalInput: {
     height: 42,
     borderRadius: 8,
-    backgroundColor: COLORS.bgBase,
     borderWidth: 1,
-    borderColor: COLORS.hairlineStrong,
     paddingHorizontal: 12,
-    color: COLORS.inkPrimary,
   },
+  kindRow: { flexDirection: 'row', borderRadius: 8, borderWidth: 1, padding: 3, gap: 3 },
+  kindBtn: { flex: 1, height: 32, borderRadius: 6, alignItems: 'center', justifyContent: 'center' },
+  kindText: { fontSize: 12, fontWeight: '600' },
   swatchRow: { flexDirection: 'row', gap: 10 },
   swatch: { width: 32, height: 32, borderRadius: 8 },
   modalBtnRow: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10 },
@@ -1243,18 +1591,23 @@ const styles = StyleSheet.create({
     height: 38,
     paddingHorizontal: 16,
     borderRadius: 8,
-    backgroundColor: COLORS.bgRaised,
     justifyContent: 'center',
   },
-  secBtnText: { color: COLORS.inkPrimary, fontSize: 13, fontWeight: '500' },
+  secBtnText: { fontSize: 13, fontWeight: '500' },
   primBtn: {
     height: 38,
     paddingHorizontal: 16,
     borderRadius: 8,
-    backgroundColor: COLORS.accent,
     justifyContent: 'center',
   },
-  primBtnText: { color: COLORS.accentInk, fontSize: 13, fontWeight: '600' },
+  primBtnText: { fontSize: 13, fontWeight: '600' },
+  dmPickRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
   welcomeOverlay: {
     flex: 1,
     backgroundColor: 'rgba(10,9,8,0.78)',
@@ -1263,10 +1616,8 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   welcomeBox: {
-    backgroundColor: COLORS.bgCard,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: COLORS.hairlineStrong,
     padding: 28,
     alignItems: 'center',
     gap: 10,
@@ -1275,11 +1626,11 @@ const styles = StyleSheet.create({
     width: 88,
     height: 88,
     borderRadius: 22,
-    backgroundColor: COLORS.inkPrimary,
+    backgroundColor: '#efe9de',
     padding: 12,
     marginBottom: 4,
   },
   welcomeLogo: { width: '100%', height: '100%' },
-  welcomeTitle: { color: COLORS.inkPrimary, fontSize: 18, fontWeight: '600' },
-  welcomeSub: { color: COLORS.inkSecondary, fontSize: 13 },
+  welcomeTitle: { fontSize: 18, fontWeight: '600' },
+  welcomeSub: { fontSize: 13 },
 });

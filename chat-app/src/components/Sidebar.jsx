@@ -130,7 +130,9 @@ export default function Sidebar({
   const renderChannelRow = (ch, idx, isPinnedSection) => {
     const isActive = ch.id === activeChannelId;
     const isDragging = dragState && dragState.id === ch.id;
-    const dmMember = ch.memberId ? usersMap[ch.memberId] : null;
+    const otherId = ch.memberId || ch.dmUsers?.find((id) => id !== currentUser?.id);
+    const dmMember = otherId ? usersMap[otherId] : null;
+    const displayName = ch.kind === 'dm' && dmMember ? dmMember.name : ch.name;
 
     return (
       <div
@@ -183,7 +185,7 @@ export default function Sidebar({
           ) : (
             <Hash size={16} strokeWidth={1.5} className="nav-icon" />
           )}
-          <span className="nav-label">{ch.name}</span>
+          <span className="nav-label">{displayName}</span>
           {ch.unread > 0 && (
             <span className="unread-pill">
               <OdometerNumber value={ch.unread} />

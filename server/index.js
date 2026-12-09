@@ -316,7 +316,7 @@ app.get('/api/bootstrap', requireAuth, async (req, res) => {
   try {
     const me = await store.findUserById(req.auth.sub);
     if (!me) return res.status(401).json({ error: 'User not found' });
-    const data = await store.getBootstrap();
+    const data = await store.getBootstrap(req.auth.sub);
     res.json({
       me,
       ...data,
@@ -325,6 +325,33 @@ app.get('/api/bootstrap', requireAuth, async (req, res) => {
     });
   } catch {
     res.status(500).json({ error: 'Failed to load workspace' });
+  }
+});
+
+// Control 09 & 10: Create or open a 1-on-1 Direct Message channel between verified user and recipient
+app.post('/api/dms', requireAuth, writeLimiter, async (req, res) => {
+  try {
+    const { recipientId } = req.body || {};
+    if (!recipientId || typeof recipientId !== 'string' || recipientId === req.auth.sub) {
+      return res.status(400).json({ error: 'Valid recipientId required' });
+    }
+    const recipient = await store.findUserById(recipientId);
+    if (!recipient) {
+      return res.status(404).json({ error: 'Recipient not found' });
+    }
+    const channel = await store.getOrCreateDm({
+      userAId: req.auth.sub,
+      userBId: recipientId,
+      name: recipient.name,
+    });
+    const sockets = await io.fetchSockets();
+    sockets
+      .filter((s) => s.userId === req.auth.sub || s.userId === recipientId)
+      .forEach((s) => s.emit('channel:created', channel));
+    logEvent({ actorId: req.auth.sub, action: 'dm.open', outcome: 'ok', resourceId: channel.id });
+    res.status(201).json(channel);
+  } catch {
+    res.status(500).json({ error: 'Failed to open direct message' });
   }
 });
 
@@ -357,6 +384,9 @@ app.post('/api/servers', requireAuth, writeLimiter, async (req, res) => {
 // Control 10 & 14: Only the server owner can delete a server
 app.delete('/api/servers/:id', requireAuth, writeLimiter, async (req, res) => {
   try {
+    if (req.params.id === 'home') {
+      return res.status(403).json({ error: 'Direct Messages home cannot be deleted' });
+    }
     const srv = await store.getServerById(req.params.id);
     if (!srv) return res.status(404).json({ error: 'Server not found' });
     if (srv.ownerId !== req.auth.sub) {
@@ -402,6 +432,9 @@ app.delete('/api/channels/:id', requireAuth, writeLimiter, async (req, res) => {
   try {
     const ch = await store.getChannelById(req.params.id);
     if (!ch) return res.status(404).json({ error: 'Channel not found' });
+    if (ch.kind === 'dm') {
+      return res.status(403).json({ error: 'Direct message channels cannot be deleted globally' });
+    }
     if (ch.serverOwnerId && ch.serverOwnerId !== req.auth.sub) {
       logEvent({ actorId: req.auth.sub, action: 'channel.delete', outcome: 'forbidden', resourceId: ch.id });
       return res.status(403).json({ error: 'Only the server owner can delete channels' });
@@ -460,6 +493,27 @@ function removeSocketFromAllVoiceRooms(socket) {
   }
 }
 
+async function emitToChannelAudience(ch, event, payload, excludeSocketId = null) {
+  if (ch?.kind === 'dm' && Array.isArray(ch.dmUsers)) {
+    const sockets = await io.fetchSockets();
+    sockets
+      .filter((s) => ch.dmUsers.includes(s.userId) && s.id !== excludeSocketId)
+      .forEach((s) => s.emit(event, payload));
+    return;
+  }
+  if (excludeSocketId) {
+    io.except(excludeSocketId).emit(event, payload);
+  } else {
+    io.emit(event, payload);
+  }
+}
+
+function canAccessChannel(ch, userId) {
+  if (!ch) return false;
+  if (ch.kind !== 'dm') return true;
+  return Array.isArray(ch.dmUsers) && ch.dmUsers.includes(userId);
+}
+
 io.on('connection', (socket) => {
   store
     .setUserStatus(socket.userId, 'online')
@@ -484,8 +538,8 @@ io.on('connection', (socket) => {
       }
 
       const ch = await store.getChannelById(channelId);
-      if (!ch) {
-        return typeof ack === 'function' && ack({ ok: false, error: 'Channel not found' });
+      if (!ch || !canAccessChannel(ch, socket.userId)) {
+        return typeof ack === 'function' && ack({ ok: false, error: 'Channel not found or forbidden' });
       }
 
       // Control 19: Validate attachment URL/content
@@ -510,7 +564,7 @@ io.on('connection', (socket) => {
         replyTo: safeReply,
         attachment: safeAttachment,
       });
-      io.emit('message:new', msg);
+      await emitToChannelAudience(ch, 'message:new', msg);
       if (typeof ack === 'function') ack({ ok: true, message: msg });
     } catch {
       if (typeof ack === 'function') ack({ ok: false, error: 'Failed to send message' });
@@ -528,6 +582,7 @@ io.on('connection', (socket) => {
       logEvent({ actorId: socket.userId, action: 'message.delete', outcome: 'forbidden', resourceId: messageId });
       return typeof ack === 'function' && ack({ ok: false, error: 'Cannot delete another user message' });
     }
+    const ch = await store.getChannelById(msg.channelId);
     const deleted = await store.deleteMessage(messageId);
     if (deleted) {
       recentDeleted.set(messageId, {
@@ -535,7 +590,7 @@ io.on('connection', (socket) => {
         deletedBy: socket.userId,
         expiresAt: Date.now() + 60_000,
       });
-      io.emit('message:deleted', deleted);
+      await emitToChannelAudience(ch, 'message:deleted', deleted);
       if (typeof ack === 'function') ack({ ok: true });
     }
   });
@@ -550,6 +605,7 @@ io.on('connection', (socket) => {
     recentDeleted.delete(msg.id);
     const cleanText = msg.text.trim().slice(0, 2000);
     if (!cleanText) return;
+    const ch = await store.getChannelById(pending.channelId);
     const restored = await store.createMessage({
       id: msg.id,
       channelId: pending.channelId,
@@ -558,13 +614,16 @@ io.on('connection', (socket) => {
       replyTo: msg.replyTo,
       attachment: sanitizeAttachment(msg.attachment) || null,
     });
-    io.emit('message:new', restored);
+    await emitToChannelAudience(ch, 'message:new', restored);
     if (typeof ack === 'function') ack({ ok: true });
   });
 
   socket.on('message:react', async ({ messageId, key, label, delta }) => {
     const allowedKeys = new Set(['heart', 'thumbs', 'flame']);
     if (!messageId || !allowedKeys.has(key)) return;
+    const msg = await store.getMessageById(messageId);
+    const ch = msg ? await store.getChannelById(msg.channelId) : null;
+    if (!ch || !canAccessChannel(ch, socket.userId)) return;
     const boundedDelta = delta > 0 ? 1 : -1;
     const updated = await store.toggleReaction({
       messageId,
@@ -572,32 +631,49 @@ io.on('connection', (socket) => {
       label: typeof label === 'string' ? label.slice(0, 24) : key,
       delta: boundedDelta,
     });
-    if (updated) io.emit('message:reacted', updated);
+    if (updated) await emitToChannelAudience(ch, 'message:reacted', updated);
   });
 
   socket.on('message:pin', async ({ messageId }) => {
+    const msg = await store.getMessageById(messageId);
+    const ch = msg ? await store.getChannelById(msg.channelId) : null;
+    if (!ch || !canAccessChannel(ch, socket.userId)) return;
     const updated = await store.togglePinMessage(messageId);
-    if (updated) io.emit('message:pinned', updated);
+    if (updated) await emitToChannelAudience(ch, 'message:pinned', updated);
   });
 
-  socket.on('typing:start', ({ channelId }) => {
+  socket.on('typing:start', async ({ channelId }) => {
     if (!channelId) return;
-    socket.broadcast.emit('typing:update', {
-      channelId,
-      userId: socket.userId,
-      name: socket.userName,
-      isTyping: true,
-    });
+    const ch = await store.getChannelById(channelId);
+    if (!canAccessChannel(ch, socket.userId)) return;
+    await emitToChannelAudience(
+      ch,
+      'typing:update',
+      {
+        channelId,
+        userId: socket.userId,
+        name: socket.userName,
+        isTyping: true,
+      },
+      socket.id
+    );
   });
 
-  socket.on('typing:stop', ({ channelId }) => {
+  socket.on('typing:stop', async ({ channelId }) => {
     if (!channelId) return;
-    socket.broadcast.emit('typing:update', {
-      channelId,
-      userId: socket.userId,
-      name: socket.userName,
-      isTyping: false,
-    });
+    const ch = await store.getChannelById(channelId);
+    if (!canAccessChannel(ch, socket.userId)) return;
+    await emitToChannelAudience(
+      ch,
+      'typing:update',
+      {
+        channelId,
+        userId: socket.userId,
+        name: socket.userName,
+        isTyping: false,
+      },
+      socket.id
+    );
   });
 
   socket.on('status:change', async ({ status }) => {

@@ -24,6 +24,7 @@ import { MEDIA_ASSETS } from './data/mockChat.js';
 import {
   API_URL,
   apiCreateChannel,
+  apiCreateDm,
   apiCreateServer,
   apiDeleteChannel,
   apiDeleteServer,
@@ -494,6 +495,19 @@ export default function App() {
     }
   };
 
+  const handleStartDm = async (member) => {
+    try {
+      const dm = await apiCreateDm(member.id);
+      setChannels((prev) => (prev.some((c) => c.id === dm.id) ? prev : [...prev, dm]));
+      setMessagesMap((prev) => ({ ...prev, [dm.id]: prev[dm.id] || [] }));
+      setActiveServerId('home');
+      setActiveChannelId(dm.id);
+      pushToast({ title: `Opened DM with ${member.name}`, tone: 'positive' });
+    } catch (err) {
+      pushToast({ title: err.message, tone: 'neutral' });
+    }
+  };
+
   const handleReorderPinned = (channelId, targetPinnedIndex) => {
     setChannels((prev) => {
       const pinned = prev.filter(
@@ -698,7 +712,12 @@ export default function App() {
 
               <div className="channel-title-lockup">
                 <Hash size={18} strokeWidth={1.5} className="channel-hash" />
-                <h1 className="channel-heading">{activeChannel.name}</h1>
+                <h1 className="channel-heading">
+                  {activeChannel.kind === 'dm'
+                    ? usersMap[activeChannel.dmUsers?.find((id) => id !== currentUser.id)]?.name ||
+                      activeChannel.name
+                    : activeChannel.name}
+                </h1>
                 <span className="channel-topic">{activeChannel.description}</span>
               </div>
             </div>
@@ -783,6 +802,7 @@ export default function App() {
                 usersMap={usersMap}
                 memberIds={Object.keys(usersMap)}
                 currentUserId={currentUser.id}
+                onStartDm={handleStartDm}
                 onDeleteUserPrompt={(user) => setDeleteTarget({ type: 'user', item: user })}
               />
             )}

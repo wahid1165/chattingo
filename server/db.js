@@ -96,8 +96,15 @@ async function initPostgresSchema(pool) {
       pinned BOOLEAN NOT NULL DEFAULT FALSE,
       description TEXT NOT NULL DEFAULT '',
       sort_order INTEGER NOT NULL DEFAULT 0,
+      dm_users JSONB NOT NULL DEFAULT '[]'::jsonb,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    ALTER TABLE channels ADD COLUMN IF NOT EXISTS dm_users JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+    INSERT INTO servers (id, name, initials, color, owner_id)
+    VALUES ('home', 'Direct Messages', 'DM', '#e87b35', 'system')
+    ON CONFLICT (id) DO NOTHING;
 
     CREATE TABLE IF NOT EXISTS messages (
       id TEXT PRIMARY KEY,
@@ -205,7 +212,7 @@ function createPostgresStore(pool) {
       await pool.query('UPDATE users SET status = $1 WHERE id = $2', [status, userId]);
     },
 
-    async getBootstrap() {
+    async getBootstrap(userId) {
       const [usersRes, serversRes, channelsRes, msgsRes] = await Promise.all([
         pool.query('SELECT id, name, initials, role, tone, status, is_guest AS "isGuest" FROM users'),
         pool.query('SELECT * FROM servers ORDER BY created_at ASC'),
@@ -218,32 +225,39 @@ function createPostgresStore(pool) {
         users[u.id] = { ...u, activity: u.role };
       });
 
-      const servers = serversRes.rows.map((s) => ({
-        id: s.id,
-        name: s.name,
-        initials: s.initials,
-        color: s.color,
-        ownerId: s.owner_id,
-        members: Object.keys(users),
-      }));
+      const servers = serversRes.rows
+        .filter((s) => s.id !== 'home')
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          initials: s.initials,
+          color: s.color,
+          ownerId: s.owner_id,
+          members: Object.keys(users),
+        }));
 
-      const channels = channelsRes.rows.map((c) => ({
-        id: c.id,
-        serverId: c.server_id,
-        name: c.name,
-        kind: c.kind,
-        pinned: c.pinned,
-        unread: 0,
-        description: c.description,
-        sortOrder: c.sort_order,
-        activeSpeakers: c.kind === 'voice' ? [] : undefined,
-      }));
+      const channels = channelsRes.rows
+        .map((c) => ({
+          id: c.id,
+          serverId: c.server_id,
+          name: c.name,
+          kind: c.kind,
+          pinned: c.pinned,
+          unread: 0,
+          description: c.description,
+          sortOrder: c.sort_order,
+          dmUsers: Array.isArray(c.dm_users) ? c.dm_users : [],
+          activeSpeakers: c.kind === 'voice' ? [] : undefined,
+        }))
+        .filter((c) => c.kind !== 'dm' || (userId && c.dmUsers.includes(userId)));
 
+      const visibleIds = new Set(channels.map((c) => c.id));
       const messagesMap = {};
       channels.forEach((c) => {
         if (c.kind !== 'voice') messagesMap[c.id] = [];
       });
       msgsRes.rows.forEach((r) => {
+        if (!visibleIds.has(r.channel_id)) return;
         if (!messagesMap[r.channel_id]) messagesMap[r.channel_id] = [];
         messagesMap[r.channel_id].push(mapMessage(r));
       });
@@ -310,10 +324,38 @@ function createPostgresStore(pool) {
 
     async getChannelById(channelId) {
       const { rows } = await pool.query(
-        'SELECT c.id, c.server_id AS "serverId", s.owner_id AS "serverOwnerId" FROM channels c JOIN servers s ON c.server_id = s.id WHERE c.id = $1',
+        'SELECT c.id, c.server_id AS "serverId", c.kind, c.dm_users AS "dmUsers", s.owner_id AS "serverOwnerId" FROM channels c JOIN servers s ON c.server_id = s.id WHERE c.id = $1',
         [channelId]
       );
       return rows[0] || null;
+    },
+
+    async getOrCreateDm({ userAId, userBId, name }) {
+      const pair = [userAId, userBId].sort();
+      const id = `dm--${pair[0]}--${pair[1]}`;
+      await pool.query(
+        `INSERT INTO servers (id, name, initials, color, owner_id)
+         VALUES ('home', 'Direct Messages', 'DM', '#e87b35', 'system')
+         ON CONFLICT (id) DO NOTHING`
+      );
+      await pool.query(
+        `INSERT INTO channels (id, server_id, name, kind, pinned, description, sort_order, dm_users)
+         VALUES ($1, 'home', $2, 'dm', FALSE, 'Direct message', 0, $3::jsonb)
+         ON CONFLICT (id) DO NOTHING`,
+        [id, name || 'Direct Message', JSON.stringify(pair)]
+      );
+      const { rows } = await pool.query('SELECT * FROM channels WHERE id = $1', [id]);
+      const c = rows[0];
+      return {
+        id: c.id,
+        serverId: c.server_id,
+        name: c.name,
+        kind: c.kind,
+        pinned: c.pinned,
+        unread: 0,
+        description: c.description,
+        dmUsers: Array.isArray(c.dm_users) ? c.dm_users : pair,
+      };
     },
 
     async getMessageById(messageId) {
@@ -579,7 +621,7 @@ function createLocalFileStore() {
       }
     },
 
-    async getBootstrap() {
+    async getBootstrap(userId) {
       const users = {};
       Object.values(state.users).forEach((u) => {
         users[u.id] = {
@@ -594,12 +636,29 @@ function createLocalFileStore() {
         };
       });
       const memberIds = Object.keys(users);
-      const servers = state.servers.map((s) => ({ ...s, members: memberIds }));
+      const servers = state.servers
+        .filter((s) => s.id !== 'home')
+        .map((s) => ({ ...s, members: memberIds }));
+      const channels = state.channels
+        .map((c) => ({ ...c }))
+        .filter((c) => c.kind !== 'dm' || (userId && Array.isArray(c.dmUsers) && c.dmUsers.includes(userId)));
+      const visibleIds = new Set(channels.map((c) => c.id));
+      const messagesMap = {};
+      channels.forEach((c) => {
+        if (c.kind !== 'voice') {
+          messagesMap[c.id] = state.messagesMap[c.id] || [];
+        }
+      });
+      Object.keys(state.messagesMap).forEach((cid) => {
+        if (visibleIds.has(cid) && !messagesMap[cid]) {
+          messagesMap[cid] = state.messagesMap[cid];
+        }
+      });
       return {
         users,
         servers,
-        channels: state.channels.map((c) => ({ ...c })),
-        messagesMap: { ...state.messagesMap },
+        channels,
+        messagesMap,
       };
     },
 
@@ -668,7 +727,35 @@ function createLocalFileStore() {
       const ch = state.channels.find((c) => c.id === channelId);
       if (!ch) return null;
       const srv = state.servers.find((s) => s.id === ch.serverId);
-      return { id: ch.id, serverId: ch.serverId, serverOwnerId: srv?.ownerId || null };
+      return {
+        id: ch.id,
+        serverId: ch.serverId,
+        kind: ch.kind,
+        dmUsers: Array.isArray(ch.dmUsers) ? ch.dmUsers : [],
+        serverOwnerId: srv?.ownerId || null,
+      };
+    },
+
+    async getOrCreateDm({ userAId, userBId, name }) {
+      const pair = [userAId, userBId].sort();
+      const id = `dm--${pair[0]}--${pair[1]}`;
+      let ch = state.channels.find((c) => c.id === id);
+      if (!ch) {
+        ch = {
+          id,
+          serverId: 'home',
+          name: name || 'Direct Message',
+          kind: 'dm',
+          pinned: false,
+          unread: 0,
+          description: 'Direct message',
+          dmUsers: pair,
+        };
+        state.channels.push(ch);
+        state.messagesMap[id] = [];
+        persist();
+      }
+      return { ...ch };
     },
 
     async getMessageById(messageId) {

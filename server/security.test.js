@@ -167,14 +167,33 @@ for (let i = 0; i < 24; i++) {
 assert.equal(rateHit, true, 'Rapid message burst must trigger per-user rate limit');
 console.log('✓ 09 Rate limit: rapid message burst throttled');
 
-// 7. Quick guest auto-cleanup
+// 7. Quick guest auto-cleanup + DM privacy isolation (Control 10 & 12)
 const guestRes = await api('/api/auth/guest', { method: 'POST', body: { name: 'TempSecGuest' } });
 assert.equal(guestRes.status, 201);
 const guestId = guestRes.data.user.id;
+const dmRes = await api('/api/dms', {
+  method: 'POST',
+  token: tokenA,
+  body: { recipientId: idB },
+});
+assert.equal(dmRes.status, 201);
+const dmId = dmRes.data.id;
+const guestBoot = await api('/api/bootstrap', { token: guestRes.data.token });
+assert.equal(
+  (guestBoot.data.channels || []).some((c) => c.id === dmId),
+  false,
+  'Third party must not see Alice-Bob DM in bootstrap'
+);
+const sockGuest = await connectSocket(guestRes.data.token);
+const dmIntrude = await emitAck(sockGuest, 'message:send', { channelId: dmId, text: 'Intrude' });
+assert.equal(dmIntrude.ok, false, 'Third party must not send to Alice-Bob DM');
+sockGuest.disconnect();
+console.log('✓ 10 DM privacy isolation: third party blocked from viewing/sending to private DM');
+
 await api('/api/auth/logout', { method: 'POST', token: guestRes.data.token });
 const bootAfter = await api('/api/bootstrap', { token: tokenA });
 assert.equal(Boolean(bootAfter.data.users[guestId]), false, 'Guest must be deleted on logout');
-console.log('✓ 10 Ephemeral guest cleanup: guest deleted immediately on logout');
+console.log('✓ 11 Ephemeral guest cleanup: guest deleted immediately on logout');
 
 // Clean up synthetic test data
 sockA.disconnect();
@@ -182,5 +201,5 @@ sockB.disconnect();
 await api(`/api/servers/${srvId}`, { method: 'DELETE', token: tokenA });
 await api(`/api/users/${idA}`, { method: 'DELETE', token: tokenA });
 await api(`/api/users/${idB}`, { method: 'DELETE', token: tokenB });
-console.log('✓ Test cleanup complete — all 10 security boundary checks passed.');
+console.log('✓ Test cleanup complete — all 11 security boundary checks passed.');
 process.exit(0);

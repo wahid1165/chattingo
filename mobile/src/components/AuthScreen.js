@@ -10,18 +10,16 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { ArrowRight, Check, Server, User } from 'lucide-react-native';
+import { ArrowRight, Check, User } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { mobileApi, saveApiUrl } from '../api';
-import { COLORS } from '../theme';
+import { getDefaultApiUrl, mobileApi } from '../api';
+import { DARK_COLORS } from '../theme';
 
 const LOGO_IMG = require('../../assets/logo.png');
 
-export default function AuthScreen({ initialApiUrl, onAuthenticated }) {
+export default function AuthScreen({ initialApiUrl, colors = DARK_COLORS, onAuthenticated }) {
   const insets = useSafeAreaInsets();
   const [mode, setMode] = useState('guest'); // 'guest' | 'login' | 'register'
-  const [serverUrl, setServerUrl] = useState(initialApiUrl);
-  const [showServerUrl, setShowServerUrl] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -45,7 +43,7 @@ export default function AuthScreen({ initialApiUrl, onAuthenticated }) {
     setError('');
     setBusy(true);
     try {
-      const cleanUrl = await saveApiUrl(serverUrl);
+      const cleanUrl = initialApiUrl || getDefaultApiUrl();
       let result;
       if (mode === 'guest') {
         result = await mobileApi.guest(cleanUrl, { name: name.trim() || 'Mobile Guest' });
@@ -85,40 +83,34 @@ export default function AuthScreen({ initialApiUrl, onAuthenticated }) {
       ]}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
-      <Animated.View style={[styles.card, { transform: [{ translateX: shakeX }] }]}>
+      <Animated.View
+        style={[
+          styles.card,
+          {
+            backgroundColor: colors.bgCard,
+            borderColor: colors.hairlineStrong,
+            transform: [{ translateX: shakeX }],
+          },
+        ]}
+      >
         <View style={styles.brandRow}>
           <View style={styles.mark}>
             <Image source={LOGO_IMG} style={styles.markLogo} resizeMode="contain" />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.title}>Chattingo</Text>
-            <Text style={styles.subtitle}>Mobile app synced with Web</Text>
+            <Text style={[styles.title, { color: colors.inkPrimary }]}>Chattingo</Text>
+            <Text style={[styles.subtitle, { color: colors.inkSecondary }]}>
+              Servers, DMs, and live WebRTC voice
+            </Text>
           </View>
-          <Pressable
-            onPress={() => setShowServerUrl((v) => !v)}
-            style={styles.serverChip}
-          >
-            <Server size={14} color={COLORS.inkSecondary} />
-            <Text style={styles.serverChipText}>URL</Text>
-          </Pressable>
         </View>
 
-        {showServerUrl && (
-          <View style={styles.fieldGroup}>
-            <Text style={styles.label}>Backend Server URL</Text>
-            <TextInput
-              style={styles.input}
-              value={serverUrl}
-              onChangeText={setServerUrl}
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder="http://192.168.1.25:4000"
-              placeholderTextColor={COLORS.inkMuted}
-            />
-          </View>
-        )}
-
-        <View style={styles.tabs}>
+        <View
+          style={[
+            styles.tabs,
+            { backgroundColor: colors.bgBase, borderColor: colors.hairline },
+          ]}
+        >
           {[
             { id: 'guest', label: 'Quick join' },
             { id: 'login', label: 'Sign in' },
@@ -130,9 +122,17 @@ export default function AuthScreen({ initialApiUrl, onAuthenticated }) {
                 setMode(tab.id);
                 setError('');
               }}
-              style={[styles.tab, mode === tab.id && styles.tabActive]}
+              style={[
+                styles.tab,
+                mode === tab.id && { backgroundColor: colors.bgRaised },
+              ]}
             >
-              <Text style={[styles.tabText, mode === tab.id && styles.tabTextActive]}>
+              <Text
+                style={[
+                  styles.tabText,
+                  { color: mode === tab.id ? colors.inkPrimary : colors.inkMuted },
+                ]}
+              >
                 {tab.label}
               </Text>
             </Pressable>
@@ -141,13 +141,20 @@ export default function AuthScreen({ initialApiUrl, onAuthenticated }) {
 
         {mode !== 'login' && (
           <View style={styles.fieldGroup}>
-            <Text style={styles.label}>Display name</Text>
+            <Text style={[styles.label, { color: colors.inkSecondary }]}>Display name</Text>
             <TextInput
-              style={styles.input}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: colors.bgBase,
+                  borderColor: colors.hairlineStrong,
+                  color: colors.inkPrimary,
+                },
+              ]}
               value={name}
               onChangeText={setName}
               placeholder={mode === 'guest' ? 'Wahid Mobile' : 'Your full name'}
-              placeholderTextColor={COLORS.inkMuted}
+              placeholderTextColor={colors.inkMuted}
             />
           </View>
         )}
@@ -155,32 +162,55 @@ export default function AuthScreen({ initialApiUrl, onAuthenticated }) {
         {mode !== 'guest' && (
           <>
             <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Email</Text>
+              <Text style={[styles.label, { color: colors.inkSecondary }]}>Email</Text>
               <TextInput
-                style={styles.input}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.bgBase,
+                    borderColor: colors.hairlineStrong,
+                    color: colors.inkPrimary,
+                  },
+                ]}
                 value={email}
                 onChangeText={setEmail}
                 keyboardType="email-address"
                 autoCapitalize="none"
                 placeholder="you@example.com"
-                placeholderTextColor={COLORS.inkMuted}
+                placeholderTextColor={colors.inkMuted}
               />
             </View>
             <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Password</Text>
+              <Text style={[styles.label, { color: colors.inkSecondary }]}>Password</Text>
               <TextInput
-                style={styles.input}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.bgBase,
+                    borderColor: colors.hairlineStrong,
+                    color: colors.inkPrimary,
+                  },
+                ]}
                 value={password}
                 onChangeText={setPassword}
                 secureTextEntry
                 placeholder="4+ characters"
-                placeholderTextColor={COLORS.inkMuted}
+                placeholderTextColor={colors.inkMuted}
               />
             </View>
           </>
         )}
 
-        {error ? <Text style={styles.errorText}>{error}</Text> : null}
+        {error ? (
+          <Text
+            style={[
+              styles.errorText,
+              { color: colors.negative, backgroundColor: colors.negativeSoft },
+            ]}
+          >
+            {error}
+          </Text>
+        ) : null}
 
         <Animated.View style={{ transform: [{ scale: btnScale }] }}>
           <Pressable
@@ -197,14 +227,14 @@ export default function AuthScreen({ initialApiUrl, onAuthenticated }) {
             }
             onPress={handleSubmit}
             disabled={busy}
-            style={styles.submitBtn}
+            style={[styles.submitBtn, { backgroundColor: colors.accent }]}
           >
             {mode === 'guest' ? (
-              <User size={16} color={COLORS.accentInk} />
+              <User size={16} color={colors.accentInk} />
             ) : (
-              <Check size={16} color={COLORS.accentInk} />
+              <Check size={16} color={colors.accentInk} />
             )}
-            <Text style={styles.submitText}>
+            <Text style={[styles.submitText, { color: colors.accentInk }]}>
               {busy
                 ? 'Connecting'
                 : mode === 'guest'
@@ -213,7 +243,7 @@ export default function AuthScreen({ initialApiUrl, onAuthenticated }) {
                 ? 'Sign in'
                 : 'Create account'}
             </Text>
-            <ArrowRight size={16} color={COLORS.accentInk} />
+            <ArrowRight size={16} color={colors.accentInk} />
           </Pressable>
         </Animated.View>
       </Animated.View>
@@ -224,15 +254,12 @@ export default function AuthScreen({ initialApiUrl, onAuthenticated }) {
 const styles = StyleSheet.create({
   shell: {
     flex: 1,
-    backgroundColor: COLORS.bgBase,
     justifyContent: 'center',
     padding: 16,
   },
   card: {
-    backgroundColor: COLORS.bgCard,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: COLORS.hairlineStrong,
     padding: 20,
     gap: 14,
   },
@@ -245,7 +272,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 12,
-    backgroundColor: COLORS.inkPrimary,
+    backgroundColor: '#efe9de',
     padding: 5,
     alignItems: 'center',
     justifyContent: 'center',
@@ -255,78 +282,45 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   title: {
-    color: COLORS.inkPrimary,
     fontSize: 20,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   subtitle: {
-    color: COLORS.inkSecondary,
     fontSize: 12,
-  },
-  serverChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: COLORS.bgRaised,
-    borderWidth: 1,
-    borderColor: COLORS.hairline,
-  },
-  serverChipText: {
-    color: COLORS.inkSecondary,
-    fontSize: 11,
-    fontWeight: '600',
   },
   tabs: {
     flexDirection: 'row',
-    backgroundColor: COLORS.bgBase,
     borderRadius: 8,
     padding: 3,
     borderWidth: 1,
-    borderColor: COLORS.hairline,
     gap: 3,
   },
   tab: {
     flex: 1,
-    height: 32,
+    height: 34,
     borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tabActive: {
-    backgroundColor: COLORS.bgRaised,
-  },
   tabText: {
-    color: COLORS.inkMuted,
     fontSize: 12,
-    fontWeight: '500',
-  },
-  tabTextActive: {
-    color: COLORS.inkPrimary,
+    fontWeight: '600',
   },
   fieldGroup: {
     gap: 6,
   },
   label: {
-    color: COLORS.inkSecondary,
     fontSize: 12,
     fontWeight: '500',
   },
   input: {
     height: 42,
     borderRadius: 8,
-    backgroundColor: COLORS.bgBase,
     borderWidth: 1,
-    borderColor: COLORS.hairlineStrong,
     paddingHorizontal: 12,
-    color: COLORS.inkPrimary,
     fontSize: 14,
   },
   errorText: {
-    color: COLORS.negative,
-    backgroundColor: COLORS.negativeSoft,
     padding: 10,
     borderRadius: 8,
     fontSize: 12,
@@ -334,15 +328,13 @@ const styles = StyleSheet.create({
   submitBtn: {
     height: 44,
     borderRadius: 10,
-    backgroundColor: COLORS.accent,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
   },
   submitText: {
-    color: COLORS.accentInk,
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
   },
 });

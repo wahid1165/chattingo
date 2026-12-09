@@ -81,3 +81,7 @@ export function apiLogout() {
 export function apiDeleteUser(userId) {
   return request(`/api/users/${userId}`, { method: 'DELETE' });
 }
+
+export function apiCreateDm(recipientId) {
+  return request('/api/dms', { method: 'POST', body: { recipientId } });
+}
