@@ -10,9 +10,28 @@ try {
   webrtcLib = null;
 }
 
+let InCallManager = null;
+try {
+  const mod = require('react-native-incall-manager');
+  InCallManager = mod.default || mod;
+} catch {
+  InCallManager = null;
+}
+
+let BackgroundService = null;
+try {
+  const mod = require('react-native-background-actions');
+  BackgroundService = mod.default || mod;
+} catch {
+  BackgroundService = null;
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 /**
  * Mobile WebRTC Voice Manager for Phone <-> Web and Phone <-> Phone calls.
- * Uses react-native-webrtc + Socket.IO signaling + free Google STUN (and optional TURN).
+ * Supports Speaker <-> Earpiece audio routing via InCallManager and keeps
+ * calls active in background / with screen off via Android Foreground Service.
  */
 export function createMobileVoiceManager(socket, { onNotice }) {
   const PeerConn = webrtcLib?.RTCPeerConnection || globalThis.RTCPeerConnection;
@@ -21,10 +40,11 @@ export function createMobileVoiceManager(socket, { onNotice }) {
   const mediaDevices = webrtcLib?.mediaDevices || globalThis.navigator?.mediaDevices;
   const hasNativeRtc = Boolean(PeerConn && mediaDevices?.getUserMedia);
 
-  const peers = new Map(); // socketId -> RTCPeerConnection
-  const remoteStreams = new Map(); // socketId -> MediaStream
+  const peers = new Map();
+  const remoteStreams = new Map();
   let localStream = null;
   let isDeafened = false;
+  let keepAliveActive = false;
 
   const iceServers = [
     { urls: 'stun:stun.l.google.com:19302' },
@@ -39,25 +59,21 @@ export function createMobileVoiceManager(socket, { onNotice }) {
     });
   }
 
-  async function requestAndroidMicPermission() {
+  async function requestAndroidAudioPermissions() {
     if (Platform.OS !== 'android') return true;
-    const granted = await PermissionsAndroid.request(
-      PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
-      {
-        title: 'Microphone Permission',
-        message: 'Chattingo needs microphone access for voice channels.',
-        buttonPositive: 'Allow',
-        buttonNegative: 'Cancel',
-      }
-    );
-    return granted === PermissionsAndroid.RESULTS.GRANTED;
+    const reqs = [PermissionsAndroid.PERMISSIONS.RECORD_AUDIO];
+    if (Platform.Version >= 33 && PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) {
+      reqs.push(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+    }
+    const res = await PermissionsAndroid.requestMultiple(reqs);
+    return res[PermissionsAndroid.PERMISSIONS.RECORD_AUDIO] === PermissionsAndroid.RESULTS.GRANTED;
   }
 
   async function ensureMic(muted) {
     if (!hasNativeRtc) return null;
     if (localStream) return localStream;
     try {
-      const ok = await requestAndroidMicPermission();
+      const ok = await requestAndroidAudioPermissions();
       if (!ok) {
         onNotice?.('Joined as listener (microphone permission denied)');
         return null;
@@ -71,6 +87,58 @@ export function createMobileVoiceManager(socket, { onNotice }) {
     } catch {
       onNotice?.('Joined voice as listener (mic unavailable)');
       return null;
+    }
+  }
+
+  async function startForegroundKeepAlive(roomName) {
+    if (Platform.OS !== 'android' || !BackgroundService) return;
+    try {
+      if (BackgroundService.isRunning()) {
+        await BackgroundService.stop();
+      }
+      keepAliveActive = true;
+      await BackgroundService.start(
+        async () => {
+          while (keepAliveActive && BackgroundService.isRunning()) {
+            await sleep(4000);
+          }
+        },
+        {
+          taskName: 'ChattingoVoice',
+          taskTitle: 'Chattingo Voice Active',
+          taskDesc: `${roomName || 'Voice room'} · Running in background`,
+          taskIcon: { name: 'ic_launcher', type: 'mipmap' },
+          color: '#e87b35',
+          linkingURI: 'chattingo://',
+          parameters: {},
+        }
+      );
+    } catch {
+      // Non-fatal if OS blocks foreground notification
+    }
+  }
+
+  async function stopForegroundKeepAlive() {
+    keepAliveActive = false;
+    if (Platform.OS !== 'android' || !BackgroundService) return;
+    try {
+      if (BackgroundService.isRunning()) {
+        await BackgroundService.stop();
+      }
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+
+  function applySpeakerRoute(speakerOn) {
+    if (!InCallManager) return;
+    try {
+      InCallManager.setForceSpeakerphoneOn(Boolean(speakerOn));
+      if (typeof InCallManager.setSpeakerphoneOn === 'function') {
+        InCallManager.setSpeakerphoneOn(Boolean(speakerOn));
+      }
+    } catch {
+      // Ignore audio route errors on unsupported simulators
     }
   }
 
@@ -126,9 +194,20 @@ export function createMobileVoiceManager(socket, { onNotice }) {
   return {
     isNativeAudioSupported: hasNativeRtc,
 
-    async joinRoom(channelId, muted = false, deafened = false) {
+    async joinRoom(channelId, muted = false, deafened = false, speakerOn = true, roomName = '') {
       isDeafened = deafened;
       await ensureMic(muted);
+
+      if (InCallManager) {
+        try {
+          InCallManager.start({ media: 'audio', auto: true, ringback: '' });
+          applySpeakerRoute(speakerOn);
+        } catch {
+          // Ignore audio manager error
+        }
+      }
+
+      await startForegroundKeepAlive(roomName);
       socket.emit('voice:join', { channelId, muted });
       if (!hasNativeRtc) {
         onNotice?.('Connected to room (native WebRTC build required for mic)');
@@ -142,6 +221,14 @@ export function createMobileVoiceManager(socket, { onNotice }) {
         localStream.getTracks().forEach((t) => t.stop());
         localStream = null;
       }
+      if (InCallManager) {
+        try {
+          InCallManager.stop();
+        } catch {
+          // Ignore stop errors
+        }
+      }
+      stopForegroundKeepAlive();
     },
 
     setMuted(muted) {
@@ -160,6 +247,10 @@ export function createMobileVoiceManager(socket, { onNotice }) {
           t.enabled = !deafened;
         });
       });
+    },
+
+    setSpeaker(speakerOn) {
+      applySpeakerRoute(speakerOn);
     },
 
     async handlePeersList(peerList) {

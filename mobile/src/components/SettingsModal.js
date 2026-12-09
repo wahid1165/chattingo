@@ -22,8 +22,10 @@ import {
   SlidersHorizontal,
   Sun,
   Trash2,
+  User,
   X,
 } from 'lucide-react-native';
+import { LOBBY_THEMES } from '../theme';
 
 const TABS = [
   { id: 'pinned', label: 'Pinned' },
@@ -46,16 +48,20 @@ export default function SettingsModal({
   usersMap,
   dbMode,
   themeName,
+  lobbyTheme,
   reducedMotion,
   compactMode,
   onToggleTheme,
+  onSelectLobbyTheme,
   onToggleReducedMotion,
   onToggleCompactMode,
+  onOpenProfile,
   onTogglePinMessage,
   onTogglePinChannel,
   onReplyToMessage,
   onOpenNewChannel,
   onDeleteChannel,
+  onDeleteDm,
   onDeleteServer,
   onDeleteAccount,
   onCycleStatus,
@@ -414,6 +420,63 @@ export default function SettingsModal({
                   />
                 </View>
 
+                {onOpenProfile && (
+                  <Pressable
+                    onPress={() => {
+                      onClose();
+                      setTimeout(onOpenProfile, 120);
+                    }}
+                    android_ripple={null}
+                    style={[
+                      styles.actionCard,
+                      { backgroundColor: colors.bgCard, borderColor: colors.hairlineStrong },
+                    ]}
+                  >
+                    <User size={18} color={colors.accent} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.cardTitle, { color: colors.inkPrimary }]}>
+                        Customize profile, icon & bio
+                      </Text>
+                      <Text style={[styles.cardSub, { color: colors.inkMuted }]}>
+                        Pick your avatar icon, name color, and bio
+                      </Text>
+                    </View>
+                  </Pressable>
+                )}
+
+                <Text style={[styles.groupTitle, { color: colors.inkMuted, marginTop: 4 }]}>
+                  LOBBY BACKGROUND THEME
+                </Text>
+                <View style={styles.lobbyWrap}>
+                  {LOBBY_THEMES.map((lt) => {
+                    const active = lobbyTheme === lt.id;
+                    return (
+                      <Pressable
+                        key={lt.id}
+                        onPress={() => onSelectLobbyTheme?.(lt.id)}
+                        android_ripple={null}
+                        style={[
+                          styles.lobbyPill,
+                          {
+                            backgroundColor: active ? colors.accentSoft : colors.bgCard,
+                            borderColor: active ? colors.accent : colors.hairlineStrong,
+                          },
+                        ]}
+                      >
+                        <View style={[styles.lobbyDot, { backgroundColor: lt.swatch }]} />
+                        <Text
+                          style={[
+                            styles.lobbyLabel,
+                            { color: active ? colors.accent : colors.inkPrimary },
+                          ]}
+                        >
+                          {lt.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
                 <View
                   style={[
                     styles.emptyCard,
@@ -505,6 +568,30 @@ export default function SettingsModal({
                       </View>
                     </Pressable>
                   </>
+                )}
+
+                {activeChannel && activeChannel.kind === 'dm' && onDeleteDm && (
+                  <Pressable
+                    onPress={() => {
+                      onClose();
+                      onDeleteDm(activeChannel);
+                    }}
+                    android_ripple={null}
+                    style={[
+                      styles.actionCard,
+                      { backgroundColor: colors.negativeSoft, borderColor: colors.negative },
+                    ]}
+                  >
+                    <Trash2 size={17} color={colors.negative} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.cardTitle, { color: colors.negative }]}>
+                        Delete this DM chat
+                      </Text>
+                      <Text style={[styles.cardSub, { color: colors.inkSecondary }]}>
+                        Removes this direct message history for participants
+                      </Text>
+                    </View>
+                  </Pressable>
                 )}
 
                 <Text style={[styles.groupTitle, { color: colors.inkMuted, marginTop: 6 }]}>
@@ -663,4 +750,16 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
     paddingTop: 2,
   },
+  lobbyWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  lobbyPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  lobbyDot: { width: 13, height: 13, borderRadius: 4 },
+  lobbyLabel: { fontSize: 12, fontWeight: '600' },
 });

@@ -23,6 +23,7 @@ import {
   Plus,
   Search,
   Settings,
+  Trash2,
   Volume2,
   X,
 } from 'lucide-react-native';
@@ -54,7 +55,9 @@ export default function LeftDrawer({
   onOpenCreateChannel,
   onOpenSearch,
   onOpenDmPicker,
+  onDeleteDm,
   onOpenSettings,
+  onOpenProfile,
   onCycleStatus,
   onToggleMuted,
   onToggleDeafened,
@@ -108,15 +111,22 @@ export default function LeftDrawer({
 
   const swipeCloseResponder = useRef(
     PanResponder.create({
-      onMoveShouldSetPanResponder: (_evt, gs) => gs.dx < -16 && Math.abs(gs.dy) < 28,
+      onMoveShouldSetPanResponderCapture: (_evt, gs) =>
+        gs.dx < -14 && Math.abs(gs.dx) > Math.abs(gs.dy) * 1.4,
+      onPanResponderTerminationRequest: () => false,
       onPanResponderMove: (_evt, gs) => {
-        if (gs.dx < 0) slideX.setValue(Math.max(-drawerW, gs.dx));
+        const clamped = Math.max(-drawerW, Math.min(0, gs.dx));
+        slideX.setValue(clamped);
+        scrimOp.setValue(Math.max(0, 1 + clamped / drawerW));
       },
       onPanResponderRelease: (_evt, gs) => {
-        if (gs.dx < -65 || gs.vx < -0.5) {
+        if (gs.dx < -55 || gs.vx < -0.35) {
           animateAndClose();
         } else {
-          Animated.spring(slideX, { toValue: 0, useNativeDriver: true }).start();
+          Animated.parallel([
+            Animated.spring(slideX, { toValue: 0, useNativeDriver: true }),
+            Animated.timing(scrimOp, { toValue: 1, duration: 120, useNativeDriver: true }),
+          ]).start();
         }
       },
     })
@@ -143,13 +153,12 @@ export default function LeftDrawer({
       statusBarTranslucent
       onRequestClose={animateAndClose}
     >
-      <View style={styles.root}>
+      <View style={styles.root} {...swipeCloseResponder.panHandlers}>
         <Animated.View style={[styles.backdrop, { backgroundColor: colors.scrim, opacity: scrimOp }]}>
           <Pressable style={StyleSheet.absoluteFill} onPress={animateAndClose} />
         </Animated.View>
 
         <Animated.View
-          {...swipeCloseResponder.panHandlers}
           style={[
             styles.drawerPanel,
             {
@@ -304,33 +313,49 @@ export default function LeftDrawer({
                         const partner = partnerId ? usersMap[partnerId] : null;
                         const active = dm.id === activeChannelId;
                         return (
-                          <Pressable
+                          <View
                             key={dm.id}
-                            onPress={() => {
-                              onSelectChannel(dm.id);
-                              animateAndClose();
-                            }}
                             style={[
                               styles.chRow,
                               active && { backgroundColor: colors.bgRaised },
                             ]}
                           >
-                            <View
-                              style={[
-                                styles.statusDot,
-                                { backgroundColor: statusColor(partner?.status) },
-                              ]}
-                            />
-                            <Text
-                              style={[
-                                styles.chName,
-                                { color: active ? colors.inkPrimary : colors.inkSecondary },
-                              ]}
-                              numberOfLines={1}
+                            <Pressable
+                              onPress={() => {
+                                onSelectChannel(dm.id);
+                                animateAndClose();
+                              }}
+                              android_ripple={null}
+                              style={styles.dmMainHit}
                             >
-                              {partner?.name || dm.name}
-                            </Text>
-                          </Pressable>
+                              <View
+                                style={[
+                                  styles.statusDot,
+                                  { backgroundColor: statusColor(partner?.status) },
+                                ]}
+                              />
+                              <Text
+                                style={[
+                                  styles.chName,
+                                  { color: active ? colors.inkPrimary : colors.inkSecondary },
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {partner?.avatarIcon ? `${partner.avatarIcon} ` : ''}
+                                {partner?.name || dm.name}
+                              </Text>
+                            </Pressable>
+                            {onDeleteDm && (
+                              <Pressable
+                                onPress={() => onDeleteDm(dm)}
+                                android_ripple={null}
+                                style={styles.dmDeleteBtn}
+                                hitSlop={8}
+                              >
+                                <Trash2 size={14} color={colors.inkMuted} />
+                              </Pressable>
+                            )}
+                          </View>
                         );
                       })
                     )}
@@ -479,7 +504,19 @@ export default function LeftDrawer({
                   { backgroundColor: colors.bgBase, borderTopColor: colors.hairline },
                 ]}
               >
-                <Pressable onPress={onCycleStatus} style={styles.userIdentity} hitSlop={4}>
+                <Pressable
+                  onPress={() => {
+                    if (onOpenProfile) {
+                      animateAndClose();
+                      setTimeout(onOpenProfile, 120);
+                    } else {
+                      onCycleStatus();
+                    }
+                  }}
+                  android_ripple={null}
+                  style={styles.userIdentity}
+                  hitSlop={4}
+                >
                   <View
                     style={[
                       styles.avatarSmall,
@@ -489,8 +526,13 @@ export default function LeftDrawer({
                       },
                     ]}
                   >
-                    <Text style={[styles.avatarSmallText, { color: colors.inkPrimary }]}>
-                      {currentUser?.initials || 'U'}
+                    <Text
+                      style={[
+                        styles.avatarSmallText,
+                        { color: colors.inkPrimary, fontSize: currentUser?.avatarIcon ? 14 : 11 },
+                      ]}
+                    >
+                      {currentUser?.avatarIcon || currentUser?.initials || 'U'}
                     </Text>
                     <View
                       style={[
@@ -501,7 +543,7 @@ export default function LeftDrawer({
                   </View>
                   <View style={styles.footerTextWrap}>
                     <Text
-                      style={[styles.footerName, { color: colors.inkPrimary }]}
+                      style={[styles.footerName, { color: currentUser?.tone || colors.inkPrimary }]}
                       numberOfLines={1}
                     >
                       {currentUser?.name}
@@ -627,6 +669,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   dmEmptyText: { fontSize: 13, fontWeight: '500' },
+  dmMainHit: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0, paddingVertical: 6 },
+  dmDeleteBtn: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
   userFooter: {
     flexDirection: 'row',
     alignItems: 'center',

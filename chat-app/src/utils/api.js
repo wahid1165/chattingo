@@ -85,3 +85,23 @@ export function apiDeleteUser(userId) {
 export function apiCreateDm(recipientId) {
   return request('/api/dms', { method: 'POST', body: { recipientId } });
 }
+
+export function apiDeleteDm(channelId) {
+  return request(`/api/dms/${channelId}`, { method: 'DELETE' });
+}
+
+export function apiUpdateProfile(payload) {
+  return request('/api/users/me', { method: 'PATCH', body: payload });
+}
+
+export function apiSendFriendRequest(targetUserId) {
+  return request('/api/friends/request', { method: 'POST', body: { targetUserId } });
+}
+
+export function apiRespondFriendRequest(requestId, action) {
+  return request('/api/friends/respond', { method: 'POST', body: { requestId, action } });
+}
+
+export function apiRemoveFriend(userId) {
+  return request(`/api/friends/${userId}`, { method: 'DELETE' });
+}

@@ -13,8 +13,10 @@ import {
   SlidersHorizontal,
   Sun,
   Trash2,
+  User,
   UserPlus,
 } from 'lucide-react';
+import { LOBBY_THEMES } from '../data/customization.js';
 import { isPointInTriangle } from '../utils/motion.js';
 
 /**
@@ -29,16 +31,20 @@ export default function AdvancedHoverMenu({
   usersMap = {},
   messages,
   theme,
+  lobbyTheme,
   reducedMotion,
   compactMode,
   dbMode,
   onToggleTheme,
+  onSelectLobbyTheme,
   onToggleReducedMotion,
   onToggleCompactMode,
+  onOpenProfile,
   onOpenSheet,
   onOpenNewChannel,
   onOpenInvite,
   onDeleteChannel,
+  onDeleteDm,
   onDeleteServer,
   onDeleteAccount,
   onSignOut,
@@ -341,6 +347,38 @@ export default function AdvancedHoverMenu({
                   <span>Compact messages: {compactMode ? 'On' : 'Off'}</span>
                 </button>
 
+                {onOpenProfile && (
+                  <button
+                    type="button"
+                    className="submenu-btn"
+                    onClick={() => {
+                      setOpen(false);
+                      onOpenProfile();
+                    }}
+                  >
+                    <User size={15} strokeWidth={1.5} />
+                    <span>Edit profile & icon</span>
+                  </button>
+                )}
+
+                <div className="submenu-head" style={{ marginTop: 4 }}>
+                  Lobby background theme
+                </div>
+                <div className="lobby-swatch-row">
+                  {LOBBY_THEMES.map((lt) => (
+                    <button
+                      key={lt.id}
+                      type="button"
+                      className={`lobby-theme-pill ${lobbyTheme === lt.id ? 'is-active' : ''}`}
+                      onClick={() => onSelectLobbyTheme?.(lt.id)}
+                      title={lt.label}
+                    >
+                      <span className="lobby-swatch-dot" style={{ background: lt.swatch }} />
+                      <span>{lt.label}</span>
+                    </button>
+                  ))}
+                </div>
+
                 <button
                   type="button"
                   className="submenu-btn"
@@ -430,6 +468,21 @@ export default function AdvancedHoverMenu({
                 </div>
               )}
             </div>
+          )}
+
+          {channel?.kind === 'dm' && onDeleteDm && (
+            <button
+              type="button"
+              className="dropdown-row is-danger"
+              onMouseEnter={() => setActiveSub(null)}
+              onClick={() => {
+                setOpen(false);
+                onDeleteDm(channel);
+              }}
+            >
+              <Trash2 size={15} strokeWidth={1.5} />
+              <span>Delete this DM chat</span>
+            </button>
           )}
 
           {onDeleteAccount && (

@@ -1,5 +1,5 @@
 /**
- * Chattingo Warm Studio Palette (Dark default + Light Warm Paper synced with web)
+ * Chattingo Warm Studio Palette + Profile & Lobby Theme Presets (v3.0.0)
  */
 export const DARK_COLORS = {
   mode: 'dark',
@@ -52,3 +52,36 @@ export function getThemeColors(themeName) {
 export const COLORS = DARK_COLORS;
 
 export const SERVER_COLORS = ['#e87b35', '#4cc38a', '#7fa8c9', '#d4a359'];
+
+export const PROFILE_COLORS = [
+  '#e87b35',
+  '#4cc38a',
+  '#7fa8c9',
+  '#d4a359',
+  '#a68bc4',
+  '#e5484d',
+  '#ec4899',
+  '#14b8a6',
+  '#6366f1',
+  '#f59e0b',
+];
+
+export const PROFILE_ICONS = ['', '🐺', '🦊', '⚡', '🎨', '🎧', '🚀', '🌙', '🔥', '💎', '🌿'];
+
+export const REACTION_CHOICES = [
+  { key: 'thumbs', emoji: '👍', label: 'Like' },
+  { key: 'heart', emoji: '❤️', label: 'Love' },
+  { key: 'flame', emoji: '🔥', label: 'Fire' },
+  { key: 'laugh', emoji: '😂', label: 'Laugh' },
+  { key: 'party', emoji: '🎉', label: 'Party' },
+  { key: 'eyes', emoji: '👀', label: 'Eyes' },
+  { key: 'hundred', emoji: '💯', label: '100' },
+];
+
+export const LOBBY_THEMES = [
+  { id: 'studio', label: 'Classic Studio', swatch: '#161513', lightBg: '#f7f4ee', accentTint: 'transparent' },
+  { id: 'ember-grid', label: 'Ember Glow', swatch: '#241813', lightBg: '#f9efe8', accentTint: 'rgba(232,123,53,0.10)' },
+  { id: 'midnight', label: 'Midnight Nebula', swatch: '#121826', lightBg: '#eef2fa', accentTint: 'rgba(99,102,241,0.12)' },
+  { id: 'forest', label: 'Forest Canopy', swatch: '#111f18', lightBg: '#ecf6f0', accentTint: 'rgba(76,195,138,0.11)' },
+  { id: 'warm-sunset', label: 'Warm Sunset', swatch: '#24141d', lightBg: '#faeff5', accentTint: 'rgba(236,72,153,0.10)' },
+];

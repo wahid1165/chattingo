@@ -39,10 +39,12 @@ export default function Sidebar({
   onReorderPinned,
   onTogglePinChannel,
   onDeleteChannelPrompt,
+  onDeleteDmPrompt,
   onDeleteServerPrompt,
   onOpenNewChannel,
   onOpenInvite,
   onOpenSearch,
+  onOpenMyProfile,
   onCycleUserStatus,
   onToggleMuted,
   onToggleDeafened,
@@ -233,6 +235,20 @@ export default function Sidebar({
             >
               <MoreHorizontal size={14} strokeWidth={1.5} />
             </button>
+            {ch.kind === 'dm' && onDeleteDmPrompt && (
+              <button
+                type="button"
+                className="row-icon-btn is-danger"
+                aria-label={`Delete chat ${displayName}`}
+                title="Delete DM"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDeleteDmPrompt(ch);
+                }}
+              >
+                <Trash2 size={13} strokeWidth={1.5} />
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -429,15 +445,17 @@ export default function Sidebar({
           <button
             type="button"
             className="user-dock-profile press-squash"
-            onClick={onCycleUserStatus}
-            title="Click to cycle status"
+            onClick={() => (onOpenMyProfile ? onOpenMyProfile() : onCycleUserStatus())}
+            title="Click to open your profile & customize avatar"
           >
-            <div className="dock-avatar">
-              <span>{currentUser?.initials || 'CH'}</span>
+            <div className="dock-avatar" style={{ borderColor: currentUser?.tone || '#e87b35' }}>
+              <span>{currentUser?.avatarIcon || currentUser?.initials || 'CH'}</span>
               <span className={`avatar-status ${userStatus}`} />
             </div>
             <div className="dock-meta">
-              <span className="dock-name">{currentUser?.name || 'Member'}</span>
+              <span className="dock-name" style={{ color: currentUser?.tone || undefined }}>
+                {currentUser?.name || 'Member'}
+              </span>
               <span className="dock-status">{userStatus}</span>
             </div>
           </button>

@@ -167,7 +167,7 @@ for (let i = 0; i < 24; i++) {
 assert.equal(rateHit, true, 'Rapid message burst must trigger per-user rate limit');
 console.log('✓ 09 Rate limit: rapid message burst throttled');
 
-// 7. Quick guest auto-cleanup + DM privacy isolation (Control 10 & 12)
+// 7. Quick guest auto-cleanup + DM privacy isolation + Friend & DM delete boundaries (Control 10 & 12)
 const guestRes = await api('/api/auth/guest', { method: 'POST', body: { name: 'TempSecGuest' } });
 assert.equal(guestRes.status, 201);
 const guestId = guestRes.data.user.id;
@@ -187,13 +187,44 @@ assert.equal(
 const sockGuest = await connectSocket(guestRes.data.token);
 const dmIntrude = await emitAck(sockGuest, 'message:send', { channelId: dmId, text: 'Intrude' });
 assert.equal(dmIntrude.ok, false, 'Third party must not send to Alice-Bob DM');
+const delDmOther = await api(`/api/dms/${dmId}`, { method: 'DELETE', token: guestRes.data.token });
+assert.equal(delDmOther.status, 403, 'Non-participant must not delete Alice-Bob DM');
 sockGuest.disconnect();
-console.log('✓ 10 DM privacy isolation: third party blocked from viewing/sending to private DM');
+console.log('✓ 10 DM privacy isolation: third party blocked from viewing/sending/deleting private DM');
+
+// 8. Profile update & Friend request flow
+const profRes = await api('/api/users/me', {
+  method: 'PATCH',
+  token: tokenA,
+  body: { tone: '#4cc38a', avatarIcon: '🐺', bio: 'Verified tester bio' },
+});
+assert.equal(profRes.status, 200);
+assert.equal(profRes.data.user.avatarIcon, '🐺');
+
+const frRes = await api('/api/friends/request', {
+  method: 'POST',
+  token: tokenA,
+  body: { targetUserId: idB },
+});
+assert.equal(frRes.status, 201);
+const reqId = frRes.data.friendship.id;
+const frAccept = await api('/api/friends/respond', {
+  method: 'POST',
+  token: tokenB,
+  body: { requestId: reqId, action: 'accept' },
+});
+assert.equal(frAccept.status, 200);
+assert.equal(frAccept.data.friendship.status, 'accepted');
+const frDel = await api(`/api/friends/${idB}`, { method: 'DELETE', token: tokenA });
+assert.equal(frDel.status, 200);
+const dmDelOwn = await api(`/api/dms/${dmId}`, { method: 'DELETE', token: tokenA });
+assert.equal(dmDelOwn.status, 200);
+console.log('✓ 11 Profiles, friend request/delete, and per-chat DM delete verified');
 
 await api('/api/auth/logout', { method: 'POST', token: guestRes.data.token });
 const bootAfter = await api('/api/bootstrap', { token: tokenA });
 assert.equal(Boolean(bootAfter.data.users[guestId]), false, 'Guest must be deleted on logout');
-console.log('✓ 11 Ephemeral guest cleanup: guest deleted immediately on logout');
+console.log('✓ 12 Ephemeral guest cleanup: guest deleted immediately on logout');
 
 // Clean up synthetic test data
 sockA.disconnect();
@@ -201,5 +232,5 @@ sockB.disconnect();
 await api(`/api/servers/${srvId}`, { method: 'DELETE', token: tokenA });
 await api(`/api/users/${idA}`, { method: 'DELETE', token: tokenA });
 await api(`/api/users/${idB}`, { method: 'DELETE', token: tokenB });
-console.log('✓ Test cleanup complete — all 11 security boundary checks passed.');
+console.log('✓ Test cleanup complete — all 12 security boundary checks passed.');
 process.exit(0);

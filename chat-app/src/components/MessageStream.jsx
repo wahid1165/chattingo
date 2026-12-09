@@ -2,30 +2,21 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   CornerUpLeft,
-  Flame,
-  Heart,
   Paperclip,
   Pin,
   Plus,
-  ThumbsUp,
   Trash2,
   X,
 } from 'lucide-react';
 import OdometerNumber from './OdometerNumber.jsx';
 import SkeletonStream from './SkeletonStream.jsx';
 import { Tooltip } from './Tooltip.jsx';
+import { REACTION_CHOICES } from '../data/customization.js';
 import { flyChipToTarget, rubberBand } from '../utils/motion.js';
-
-const REACTION_CHOICES = [
-  { key: 'heart', label: 'Heart', Icon: Heart },
-  { key: 'thumbs', label: 'Approve', Icon: ThumbsUp },
-  { key: 'flame', label: 'Ship', Icon: Flame },
-];
 
 function ReactionIcon({ kind }) {
   const found = REACTION_CHOICES.find((r) => r.key === kind);
-  const Icon = found ? found.Icon : Heart;
-  return <Icon size={14} strokeWidth={1.5} />;
+  return <span className="reaction-emoji">{found ? found.emoji : '👍'}</span>;
 }
 
 function MessageRow({
@@ -39,6 +30,7 @@ function MessageRow({
   onTogglePinMessage,
   onDeleteMessage,
   onOpenLightbox,
+  onViewProfile,
 }) {
   const sender = usersMap[msg.senderId] || {
     id: msg.senderId,
@@ -160,18 +152,31 @@ function MessageRow({
         onPointerUp={finishSwipe}
         onPointerCancel={finishSwipe}
       >
-        <div
+        <button
+          type="button"
           className="msg-avatar"
-          style={{ borderColor: sender.tone }}
-          aria-hidden="true"
+          style={{ borderColor: sender.tone || '#e87b35' }}
+          onClick={() => onViewProfile?.(sender)}
+          aria-label={`View ${sender.name} profile`}
         >
-          <span>{sender.initials}</span>
+          <span>{sender.avatarIcon || sender.initials}</span>
           <span className={`avatar-status ${sender.status}`} />
-        </div>
+        </button>
 
         <div className="msg-content">
           <div className="msg-meta">
-            <span className="msg-author">{sender.name}</span>
+            <button
+              type="button"
+              className="msg-author-pill"
+              style={{
+                color: sender.tone || '#e87b35',
+                borderColor: `${sender.tone || '#e87b35'}55`,
+                backgroundColor: `${sender.tone || '#e87b35'}1a`,
+              }}
+              onClick={() => onViewProfile?.(sender)}
+            >
+              {sender.name}
+            </button>
             <span className="msg-role">{sender.role}</span>
             <time className="msg-time">{msg.time}</time>
             {msg.pinned && (
@@ -213,22 +218,27 @@ function MessageRow({
             </button>
           )}
 
-          {/* Reactions row (Squash & stretch + Odometer) */}
+          {/* Reactions row (Squash & stretch + Odometer + Single-toggle per user) */}
           <div className="msg-reactions">
-            {msg.reactions.map((r) => (
-              <button
-                key={r.key}
-                type="button"
-                className={`reaction-pill ${r.active ? 'is-active' : ''} ${
-                  poppedKey === r.key ? 'is-popping' : ''
-                }`}
-                onClick={() => handleReact(r.key)}
-                aria-pressed={r.active}
-              >
-                <ReactionIcon kind={r.key} />
-                <OdometerNumber value={r.count} className="reaction-count" />
-              </button>
-            ))}
+            {msg.reactions.map((r) => {
+              const isActive = Array.isArray(r.users)
+                ? r.users.includes(currentUserId)
+                : Boolean(r.active);
+              return (
+                <button
+                  key={r.key}
+                  type="button"
+                  className={`reaction-pill ${isActive ? 'is-active' : ''} ${
+                    poppedKey === r.key ? 'is-popping' : ''
+                  }`}
+                  onClick={() => handleReact(r.key)}
+                  aria-pressed={isActive}
+                >
+                  <ReactionIcon kind={r.key} />
+                  <OdometerNumber value={r.count} className="reaction-count" />
+                </button>
+              );
+            })}
 
             <div className="reaction-add-wrap">
               <Tooltip label="Add reaction">
@@ -245,15 +255,16 @@ function MessageRow({
 
               {pickerOpen && (
                 <div className="reaction-popover" role="menu">
-                  {REACTION_CHOICES.map(({ key, label, Icon }) => (
+                  {REACTION_CHOICES.map(({ key, emoji, label }) => (
                     <button
                       key={key}
                       type="button"
                       className="reaction-choice-btn press-squash"
                       onClick={() => handleReact(key)}
                       aria-label={label}
+                      title={label}
                     >
-                      <Icon size={16} strokeWidth={1.5} />
+                      <span className="reaction-emoji">{emoji}</span>
                     </button>
                   ))}
                 </div>
@@ -329,6 +340,7 @@ export default function MessageStream({
   onTogglePinMessage,
   onDeleteMessage,
   onOpenLightbox,
+  onViewProfile,
 }) {
   const [draft, setDraft] = useState('');
   const [isLaunching, setIsLaunching] = useState(false);
@@ -417,6 +429,7 @@ export default function MessageStream({
                       onTogglePinMessage={onTogglePinMessage}
                       onDeleteMessage={onDeleteMessage}
                       onOpenLightbox={onOpenLightbox}
+                      onViewProfile={onViewProfile}
                     />
                   ))}
                 </div>

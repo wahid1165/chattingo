@@ -78,6 +78,17 @@ async function initPostgresSchema(pool) {
     );
 
     ALTER TABLE users ADD COLUMN IF NOT EXISTS is_guest BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_icon TEXT NOT NULL DEFAULT '';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT NOT NULL DEFAULT '';
+
+    CREATE TABLE IF NOT EXISTS friendships (
+      id TEXT PRIMARY KEY,
+      requester_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      addressee_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE(requester_id, addressee_id)
+    );
 
     CREATE TABLE IF NOT EXISTS servers (
       id TEXT PRIMARY KEY,
@@ -184,7 +195,7 @@ function createPostgresStore(pool) {
 
     async findUserById(id) {
       const { rows } = await pool.query(
-        'SELECT id, name, initials, email, role, tone, status, is_guest AS "isGuest" FROM users WHERE id = $1',
+        'SELECT id, name, initials, email, role, tone, status, is_guest AS "isGuest", avatar_icon AS "avatarIcon", bio FROM users WHERE id = $1',
         [id]
       );
       return rows[0] || null;
@@ -195,12 +206,29 @@ function createPostgresStore(pool) {
       const initials = makeInitials(name);
       const tone = AVATAR_TONES[Math.floor(Math.random() * AVATAR_TONES.length)];
       const { rows } = await pool.query(
-        `INSERT INTO users (id, name, initials, email, password_hash, role, tone, status, is_guest)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'online', $8)
-         RETURNING id, name, initials, email, role, tone, status, is_guest AS "isGuest"`,
+        `INSERT INTO users (id, name, initials, email, password_hash, role, tone, status, is_guest, avatar_icon, bio)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'online', $8, '', '')
+         RETURNING id, name, initials, email, role, tone, status, is_guest AS "isGuest", avatar_icon AS "avatarIcon", bio`,
         [id, name.trim(), initials, email.toLowerCase(), passwordHash, role, tone, Boolean(isGuest)]
       );
       return rows[0];
+    },
+
+    async updateUserProfile({ userId, name, tone, avatarIcon, bio }) {
+      const cur = await this.findUserById(userId);
+      if (!cur) return null;
+      const nextName = typeof name === 'string' && name.trim().length >= 2 ? name.trim().slice(0, 40) : cur.name;
+      const nextInitials = makeInitials(nextName);
+      const nextTone = /^#[0-9a-f]{6}$/i.test(tone || '') ? tone : cur.tone;
+      const nextIcon = typeof avatarIcon === 'string' ? avatarIcon.trim().slice(0, 8) : cur.avatarIcon || '';
+      const nextBio = typeof bio === 'string' ? bio.trim().slice(0, 180) : cur.bio || '';
+      const { rows } = await pool.query(
+        `UPDATE users SET name = $1, initials = $2, tone = $3, avatar_icon = $4, bio = $5
+         WHERE id = $6
+         RETURNING id, name, initials, role, tone, status, is_guest AS "isGuest", avatar_icon AS "avatarIcon", bio`,
+        [nextName, nextInitials, nextTone, nextIcon, nextBio, userId]
+      );
+      return rows[0] ? { ...rows[0], activity: rows[0].role } : null;
     },
 
     async deleteUser(userId) {
@@ -213,11 +241,17 @@ function createPostgresStore(pool) {
     },
 
     async getBootstrap(userId) {
-      const [usersRes, serversRes, channelsRes, msgsRes] = await Promise.all([
-        pool.query('SELECT id, name, initials, role, tone, status, is_guest AS "isGuest" FROM users'),
+      const [usersRes, serversRes, channelsRes, msgsRes, friendsRes] = await Promise.all([
+        pool.query('SELECT id, name, initials, role, tone, status, is_guest AS "isGuest", avatar_icon AS "avatarIcon", bio FROM users'),
         pool.query('SELECT * FROM servers ORDER BY created_at ASC'),
         pool.query('SELECT * FROM channels ORDER BY sort_order ASC, created_at ASC'),
         pool.query('SELECT * FROM messages ORDER BY created_at ASC'),
+        userId
+          ? pool.query(
+              'SELECT id, requester_id AS "requesterId", addressee_id AS "addresseeId", status FROM friendships WHERE requester_id = $1 OR addressee_id = $1',
+              [userId]
+            )
+          : Promise.resolve({ rows: [] }),
       ]);
 
       const users = {};
@@ -262,7 +296,7 @@ function createPostgresStore(pool) {
         messagesMap[r.channel_id].push(mapMessage(r));
       });
 
-      return { users, servers, channels, messagesMap };
+      return { users, servers, channels, messagesMap, friendships: friendsRes.rows };
     },
 
     async createServer({ name, initials, color, template, ownerId }) {
@@ -428,7 +462,7 @@ function createPostgresStore(pool) {
       return rows[0] ? { id: rows[0].id, channelId: rows[0].channel_id } : null;
     },
 
-    async toggleReaction({ messageId, key, label, delta }) {
+    async toggleReaction({ messageId, key, label, userId }) {
       const { rows } = await pool.query('SELECT id, channel_id, reactions FROM messages WHERE id = $1', [
         messageId,
       ]);
@@ -437,14 +471,24 @@ function createPostgresStore(pool) {
       let reactions = Array.isArray(rows[0].reactions) ? [...rows[0].reactions] : [];
       const idx = reactions.findIndex((r) => r.key === key);
       if (idx >= 0) {
-        const nextCount = reactions[idx].count + delta;
-        if (nextCount <= 0) {
+        const curUsers = Array.isArray(reactions[idx].users) ? reactions[idx].users : [];
+        const hasReacted = userId && curUsers.includes(userId);
+        const nextUsers = hasReacted
+          ? curUsers.filter((id) => id !== userId)
+          : userId
+          ? [...curUsers, userId]
+          : curUsers;
+        if (nextUsers.length === 0) {
           reactions.splice(idx, 1);
         } else {
-          reactions[idx] = { ...reactions[idx], count: nextCount };
+          reactions[idx] = {
+            ...reactions[idx],
+            users: nextUsers,
+            count: nextUsers.length,
+          };
         }
-      } else if (delta > 0) {
-        reactions.push({ key, label: label || key, count: 1 });
+      } else if (userId) {
+        reactions.push({ key, label: label || key, users: [userId], count: 1 });
       }
 
       await pool.query('UPDATE messages SET reactions = $1 WHERE id = $2', [
@@ -452,6 +496,58 @@ function createPostgresStore(pool) {
         messageId,
       ]);
       return { id: messageId, channelId: rows[0].channel_id, reactions };
+    },
+
+    async sendFriendRequest({ requesterId, targetUserId }) {
+      const existingRes = await pool.query(
+        `SELECT id, requester_id AS "requesterId", addressee_id AS "addresseeId", status
+         FROM friendships
+         WHERE (requester_id = $1 AND addressee_id = $2) OR (requester_id = $2 AND addressee_id = $1)`,
+        [requesterId, targetUserId]
+      );
+      if (existingRes.rows[0]) {
+        const row = existingRes.rows[0];
+        if (row.status === 'pending' && row.requesterId === targetUserId) {
+          await pool.query("UPDATE friendships SET status = 'accepted' WHERE id = $1", [row.id]);
+          return { ...row, status: 'accepted' };
+        }
+        return row;
+      }
+      const id = `fr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const { rows } = await pool.query(
+        `INSERT INTO friendships (id, requester_id, addressee_id, status)
+         VALUES ($1, $2, $3, 'pending')
+         RETURNING id, requester_id AS "requesterId", addressee_id AS "addresseeId", status`,
+        [id, requesterId, targetUserId]
+      );
+      return rows[0];
+    },
+
+    async respondFriendRequest({ requestId, userId, action }) {
+      const { rows } = await pool.query(
+        'SELECT id, requester_id AS "requesterId", addressee_id AS "addresseeId", status FROM friendships WHERE id = $1',
+        [requestId]
+      );
+      const row = rows[0];
+      if (!row) return null;
+      if (row.requesterId !== userId && row.addresseeId !== userId) return 'forbidden';
+      if (action === 'accept') {
+        if (row.addresseeId !== userId) return 'forbidden';
+        await pool.query("UPDATE friendships SET status = 'accepted' WHERE id = $1", [requestId]);
+        return { ...row, status: 'accepted', deleted: false };
+      }
+      await pool.query('DELETE FROM friendships WHERE id = $1', [requestId]);
+      return { ...row, deleted: true };
+    },
+
+    async removeFriend({ userId, targetUserId }) {
+      const { rows } = await pool.query(
+        `DELETE FROM friendships
+         WHERE (requester_id = $1 AND addressee_id = $2) OR (requester_id = $2 AND addressee_id = $1)
+         RETURNING id, requester_id AS "requesterId", addressee_id AS "addresseeId"`,
+        [userId, targetUserId]
+      );
+      return rows[0] || null;
     },
 
     async togglePinMessage(messageId) {
@@ -593,6 +689,8 @@ function createLocalFileStore() {
         password_hash: passwordHash,
         role,
         tone: AVATAR_TONES[Math.floor(Math.random() * AVATAR_TONES.length)],
+        avatarIcon: '',
+        bio: '',
         status: 'online',
         isGuest: Boolean(isGuest),
       };
@@ -600,6 +698,21 @@ function createLocalFileStore() {
       persist();
       const { password_hash, ...pub } = user;
       return pub;
+    },
+
+    async updateUserProfile({ userId, name, tone, avatarIcon, bio }) {
+      const u = state.users[userId];
+      if (!u) return null;
+      if (typeof name === 'string' && name.trim().length >= 2) {
+        u.name = name.trim().slice(0, 40);
+        u.initials = makeInitials(u.name);
+      }
+      if (/^#[0-9a-f]{6}$/i.test(tone || '')) u.tone = tone;
+      if (typeof avatarIcon === 'string') u.avatarIcon = avatarIcon.trim().slice(0, 8);
+      if (typeof bio === 'string') u.bio = bio.trim().slice(0, 180);
+      persist();
+      const { password_hash, ...pub } = u;
+      return { ...pub, activity: u.role };
     },
 
     async deleteUser(userId) {
@@ -630,6 +743,8 @@ function createLocalFileStore() {
           initials: u.initials,
           role: u.role,
           tone: u.tone,
+          avatarIcon: u.avatarIcon || '',
+          bio: u.bio || '',
           status: u.status,
           isGuest: Boolean(u.isGuest),
           activity: u.role,
@@ -654,11 +769,15 @@ function createLocalFileStore() {
           messagesMap[cid] = state.messagesMap[cid];
         }
       });
+      const friendships = (state.friendships || []).filter(
+        (f) => userId && (f.requesterId === userId || f.addresseeId === userId)
+      );
       return {
         users,
         servers,
         channels,
         messagesMap,
+        friendships,
       };
     },
 
@@ -834,23 +953,84 @@ function createLocalFileStore() {
       return null;
     },
 
-    async toggleReaction({ messageId, key, label, delta }) {
+    async toggleReaction({ messageId, key, label, userId }) {
       for (const [cid, list] of Object.entries(state.messagesMap)) {
         const msg = list.find((m) => m.id === messageId);
         if (msg) {
           const idx = msg.reactions.findIndex((r) => r.key === key);
           if (idx >= 0) {
-            const nextCount = msg.reactions[idx].count + delta;
-            if (nextCount <= 0) msg.reactions.splice(idx, 1);
-            else msg.reactions[idx] = { ...msg.reactions[idx], count: nextCount };
-          } else if (delta > 0) {
-            msg.reactions.push({ key, label: label || key, count: 1 });
+            const curUsers = Array.isArray(msg.reactions[idx].users) ? msg.reactions[idx].users : [];
+            const hasReacted = userId && curUsers.includes(userId);
+            const nextUsers = hasReacted
+              ? curUsers.filter((id) => id !== userId)
+              : userId
+              ? [...curUsers, userId]
+              : curUsers;
+            if (nextUsers.length === 0) msg.reactions.splice(idx, 1);
+            else msg.reactions[idx] = { ...msg.reactions[idx], users: nextUsers, count: nextUsers.length };
+          } else if (userId) {
+            msg.reactions.push({ key, label: label || key, users: [userId], count: 1 });
           }
           persist();
           return { id: messageId, channelId: cid, reactions: msg.reactions };
         }
       }
       return null;
+    },
+
+    async sendFriendRequest({ requesterId, targetUserId }) {
+      if (!Array.isArray(state.friendships)) state.friendships = [];
+      const existing = state.friendships.find(
+        (f) =>
+          (f.requesterId === requesterId && f.addresseeId === targetUserId) ||
+          (f.requesterId === targetUserId && f.addresseeId === requesterId)
+      );
+      if (existing) {
+        if (existing.status === 'pending' && existing.requesterId === targetUserId) {
+          existing.status = 'accepted';
+          persist();
+        }
+        return existing;
+      }
+      const row = {
+        id: `fr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        requesterId,
+        addresseeId: targetUserId,
+        status: 'pending',
+      };
+      state.friendships.push(row);
+      persist();
+      return row;
+    },
+
+    async respondFriendRequest({ requestId, userId, action }) {
+      if (!Array.isArray(state.friendships)) state.friendships = [];
+      const idx = state.friendships.findIndex((f) => f.id === requestId);
+      if (idx < 0) return null;
+      const row = state.friendships[idx];
+      if (row.requesterId !== userId && row.addresseeId !== userId) return 'forbidden';
+      if (action === 'accept') {
+        if (row.addresseeId !== userId) return 'forbidden';
+        row.status = 'accepted';
+        persist();
+        return { ...row, deleted: false };
+      }
+      state.friendships.splice(idx, 1);
+      persist();
+      return { ...row, deleted: true };
+    },
+
+    async removeFriend({ userId, targetUserId }) {
+      if (!Array.isArray(state.friendships)) state.friendships = [];
+      const idx = state.friendships.findIndex(
+        (f) =>
+          (f.requesterId === userId && f.addresseeId === targetUserId) ||
+          (f.requesterId === targetUserId && f.addresseeId === userId)
+      );
+      if (idx < 0) return null;
+      const [removed] = state.friendships.splice(idx, 1);
+      persist();
+      return removed;
     },
 
     async togglePinMessage(messageId) {

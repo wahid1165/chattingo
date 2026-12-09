@@ -17,7 +17,7 @@ export async function loadSession() {
     AsyncStorage.getItem(URL_KEY),
     AsyncStorage.getItem(PREFS_KEY),
   ]);
-  let prefs = { theme: 'dark', reducedMotion: false, compactMode: false };
+  let prefs = { theme: 'dark', lobbyTheme: 'studio', reducedMotion: false, compactMode: false };
   if (rawPrefs) {
     try {
       prefs = { ...prefs, ...JSON.parse(rawPrefs) };
@@ -76,6 +76,8 @@ export const mobileApi = {
     apiRequest(baseUrl, '/api/auth/logout', { method: 'POST' }),
   bootstrap: (baseUrl, token) =>
     apiRequest(baseUrl, '/api/bootstrap', { token }),
+  updateProfile: (baseUrl, payload) =>
+    apiRequest(baseUrl, '/api/users/me', { method: 'PATCH', body: payload }),
   createServer: (baseUrl, payload) =>
     apiRequest(baseUrl, '/api/servers', { method: 'POST', body: payload }),
   deleteServer: (baseUrl, id) =>
@@ -88,6 +90,14 @@ export const mobileApi = {
     apiRequest(baseUrl, `/api/channels/${id}/pin`, { method: 'PATCH' }),
   createDm: (baseUrl, recipientId) =>
     apiRequest(baseUrl, '/api/dms', { method: 'POST', body: { recipientId } }),
+  deleteDm: (baseUrl, channelId) =>
+    apiRequest(baseUrl, `/api/dms/${channelId}`, { method: 'DELETE' }),
+  sendFriendRequest: (baseUrl, targetUserId) =>
+    apiRequest(baseUrl, '/api/friends/request', { method: 'POST', body: { targetUserId } }),
+  respondFriendRequest: (baseUrl, requestId, action) =>
+    apiRequest(baseUrl, '/api/friends/respond', { method: 'POST', body: { requestId, action } }),
+  removeFriend: (baseUrl, userId) =>
+    apiRequest(baseUrl, `/api/friends/${userId}`, { method: 'DELETE' }),
   deleteUser: (baseUrl, id) =>
     apiRequest(baseUrl, `/api/users/${id}`, { method: 'DELETE' }),
 };

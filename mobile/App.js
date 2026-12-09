@@ -18,38 +18,46 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { io } from 'socket.io-client';
 import {
   ArrowUp,
   CornerUpLeft,
-  Flame,
   Hash,
   HeadphoneOff,
   Headphones,
-  Heart,
   Menu,
   MessageSquare,
   Mic,
   MicOff,
+  Phone,
   PhoneOff,
   Pin,
   Plus,
   Search,
   SlidersHorizontal,
-  ThumbsUp,
   Trash2,
   Users,
+  Volume2,
   X,
 } from 'lucide-react-native';
 import AuthScreen from './src/components/AuthScreen';
 import LeftDrawer from './src/components/LeftDrawer';
 import MembersSheet from './src/components/MembersSheet';
+import ProfileModal from './src/components/ProfileModal';
 import SearchModal from './src/components/SearchModal';
 import SettingsModal from './src/components/SettingsModal';
 import { loadSession, mobileApi, savePrefs, saveToken } from './src/api';
-import { getThemeColors, SERVER_COLORS } from './src/theme';
+import {
+  getThemeColors,
+  LOBBY_THEMES,
+  REACTION_CHOICES,
+  SERVER_COLORS,
+} from './src/theme';
 import { createMobileVoiceManager } from './src/voice';
+
+SplashScreen.preventAutoHideAsync().catch(() => {});
 
 const LOGO_IMG = require('./assets/logo.png');
 const STATUS_CYCLE = ['online', 'away', 'offline'];
@@ -98,6 +106,7 @@ function MobileWelcomeOverlay({ userName, colors, onDone }) {
 function BouncyMessageCard({
   msg,
   sender,
+  currentUserId,
   isMe,
   colors,
   compactMode,
@@ -106,9 +115,11 @@ function BouncyMessageCard({
   onReact,
   onTogglePin,
   onDelete,
+  onViewProfile,
 }) {
   const scale = useRef(new Animated.Value(reducedMotion ? 1 : 0.95)).current;
   const opacity = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   useEffect(() => {
     if (reducedMotion) {
@@ -131,6 +142,14 @@ function BouncyMessageCard({
     ]).start();
   }, [scale, opacity, reducedMotion]);
 
+  const senderObj = sender || {
+    id: msg.senderId,
+    name: 'Member',
+    initials: 'MB',
+    tone: colors.accent,
+  };
+  const senderTone = senderObj.tone || colors.accent;
+
   return (
     <Animated.View
       style={[
@@ -146,19 +165,43 @@ function BouncyMessageCard({
       ]}
     >
       <View style={styles.msgHeader}>
-        <View
+        <Pressable
+          onPress={() => onViewProfile?.(senderObj)}
+          android_ripple={null}
           style={[
             styles.avatarBox,
-            { backgroundColor: colors.bgDeep, borderColor: sender?.tone || colors.accent },
+            { backgroundColor: colors.bgDeep, borderColor: senderTone },
           ]}
+          hitSlop={4}
         >
-          <Text style={[styles.avatarText, { color: colors.inkPrimary }]}>
-            {sender?.initials || 'MB'}
+          <Text
+            style={[
+              styles.avatarText,
+              { color: colors.inkPrimary, fontSize: senderObj.avatarIcon ? 14 : 11 },
+            ]}
+          >
+            {senderObj.avatarIcon || senderObj.initials || 'MB'}
           </Text>
-        </View>
-        <Text style={[styles.msgAuthor, { color: colors.inkPrimary }]}>
-          {sender?.name || 'Member'}
-        </Text>
+        </Pressable>
+
+        {/* Colored Person Name Box */}
+        <Pressable
+          onPress={() => onViewProfile?.(senderObj)}
+          android_ripple={null}
+          style={[
+            styles.authorPill,
+            {
+              backgroundColor: `${senderTone}1f`,
+              borderColor: `${senderTone}55`,
+            },
+          ]}
+          hitSlop={4}
+        >
+          <Text style={[styles.msgAuthor, { color: senderTone }]} numberOfLines={1}>
+            {senderObj.name}
+          </Text>
+        </Pressable>
+
         <Text style={[styles.msgTime, { color: colors.inkMuted }]}>{msg.time}</Text>
         {msg.pinned ? (
           <View style={[styles.pinPill, { backgroundColor: colors.accentSoft }]}>
@@ -167,14 +210,29 @@ function BouncyMessageCard({
           </View>
         ) : null}
         <View style={styles.msgActions}>
-          <Pressable onPress={() => onTogglePin(msg.id)} style={styles.miniAction} hitSlop={8}>
+          <Pressable
+            onPress={() => onTogglePin(msg.id)}
+            android_ripple={null}
+            style={styles.miniAction}
+            hitSlop={8}
+          >
             <Pin size={14} color={msg.pinned ? colors.accent : colors.inkMuted} />
           </Pressable>
-          <Pressable onPress={() => onReply(msg)} style={styles.miniAction} hitSlop={8}>
+          <Pressable
+            onPress={() => onReply(msg)}
+            android_ripple={null}
+            style={styles.miniAction}
+            hitSlop={8}
+          >
             <CornerUpLeft size={14} color={colors.inkSecondary} />
           </Pressable>
           {isMe ? (
-            <Pressable onPress={() => onDelete(msg)} style={styles.miniAction} hitSlop={8}>
+            <Pressable
+              onPress={() => onDelete(msg)}
+              android_ripple={null}
+              style={styles.miniAction}
+              hitSlop={8}
+            >
               <Trash2 size={14} color={colors.inkMuted} />
             </Pressable>
           ) : null}
@@ -197,42 +255,69 @@ function BouncyMessageCard({
       <Text style={[styles.msgText, { color: colors.inkPrimary }]}>{msg.text}</Text>
 
       <View style={styles.reactionRow}>
-        {(msg.reactions || []).map((r) => (
-          <Pressable
-            key={r.key}
-            onPress={() => onReact(msg.id, r.key)}
-            style={[
-              styles.reactionPill,
-              {
-                borderColor: r.active ? colors.accent : colors.hairline,
-                backgroundColor: r.active ? colors.accentSoft : colors.bgBase,
-              },
-            ]}
-          >
-            {r.key === 'heart' ? (
-              <Heart size={12} color={r.active ? colors.accent : colors.inkSecondary} />
-            ) : r.key === 'flame' ? (
-              <Flame size={12} color={r.active ? colors.accent : colors.inkSecondary} />
-            ) : (
-              <ThumbsUp size={12} color={r.active ? colors.accent : colors.inkSecondary} />
-            )}
-            <Text
+        {(msg.reactions || []).map((r) => {
+          const isActive = Array.isArray(r.users)
+            ? r.users.includes(currentUserId)
+            : Boolean(r.active);
+          const emojiObj = REACTION_CHOICES.find((e) => e.key === r.key);
+          return (
+            <Pressable
+              key={r.key}
+              onPress={() => onReact(msg.id, r.key)}
+              android_ripple={null}
               style={[
-                styles.reactionCount,
-                { color: r.active ? colors.accent : colors.inkSecondary },
+                styles.reactionPill,
+                {
+                  borderColor: isActive ? colors.accent : colors.hairline,
+                  backgroundColor: isActive ? colors.accentSoft : colors.bgBase,
+                },
               ]}
             >
-              {r.count}
-            </Text>
-          </Pressable>
-        ))}
+              <Text style={styles.emojiGlyph}>{emojiObj ? emojiObj.emoji : '👍'}</Text>
+              <Text
+                style={[
+                  styles.reactionCount,
+                  { color: isActive ? colors.accent : colors.inkSecondary },
+                ]}
+              >
+                {r.count}
+              </Text>
+            </Pressable>
+          );
+        })}
         <Pressable
-          onPress={() => onReact(msg.id, 'thumbs')}
+          onPress={() => setPickerOpen((v) => !v)}
+          android_ripple={null}
           style={[styles.reactionAdd, { borderColor: colors.hairlineStrong }]}
+          hitSlop={6}
         >
           <Plus size={12} color={colors.inkMuted} />
         </Pressable>
       </View>
+
+      {pickerOpen && (
+        <View
+          style={[
+            styles.emojiTray,
+            { backgroundColor: colors.bgBase, borderColor: colors.hairlineStrong },
+          ]}
+        >
+          {REACTION_CHOICES.map((rc) => (
+            <Pressable
+              key={rc.key}
+              onPress={() => {
+                onReact(msg.id, rc.key);
+                setPickerOpen(false);
+              }}
+              android_ripple={null}
+              style={styles.emojiPickBtn}
+              hitSlop={4}
+            >
+              <Text style={styles.emojiPickGlyph}>{rc.emoji}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
     </Animated.View>
   );
 }
@@ -246,6 +331,7 @@ function AppInner() {
   const [dbMode, setDbMode] = useState('postgres');
 
   const [themeName, setThemeName] = useState('dark');
+  const [lobbyTheme, setLobbyTheme] = useState('studio');
   const [reducedMotion, setReducedMotion] = useState(false);
   const [compactMode, setCompactMode] = useState(false);
 
@@ -254,6 +340,7 @@ function AppInner() {
   const [channels, setChannels] = useState([]);
   const [messagesMap, setMessagesMap] = useState({});
   const [voiceRooms, setVoiceRooms] = useState({});
+  const [friendships, setFriendships] = useState([]);
 
   const [activeServerId, setActiveServerId] = useState('');
   const [activeChannelId, setActiveChannelId] = useState('');
@@ -261,6 +348,7 @@ function AppInner() {
   const [userStatus, setUserStatus] = useState('online');
   const [muted, setMuted] = useState(false);
   const [deafened, setDeafened] = useState(false);
+  const [speakerOn, setSpeakerOn] = useState(true);
 
   const [draft, setDraft] = useState('');
   const [replyTarget, setReplyTarget] = useState(null);
@@ -271,6 +359,7 @@ function AppInner() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState('pinned');
+  const [profileTarget, setProfileTarget] = useState(null);
   const [dmPickerOpen, setDmPickerOpen] = useState(false);
   const [createServerOpen, setCreateServerOpen] = useState(false);
   const [newServerName, setNewServerName] = useState('');
@@ -282,6 +371,7 @@ function AppInner() {
   const [showWelcome, setShowWelcome] = useState(false);
 
   const colors = getThemeColors(themeName);
+  const lobbyPreset = LOBBY_THEMES.find((l) => l.id === lobbyTheme) || LOBBY_THEMES[0];
 
   const socketRef = useRef(null);
   const voiceRef = useRef(null);
@@ -292,16 +382,21 @@ function AppInner() {
 
   const edgeSwipeResponder = useRef(
     PanResponder.create({
-      onMoveShouldSetPanResponder: (evt, gs) =>
-        evt.nativeEvent.pageX < 40 && gs.dx > 20 && Math.abs(gs.dy) < 24,
+      onMoveShouldSetPanResponderCapture: (_evt, gs) =>
+        gs.x0 < 140 && gs.dx > 18 && Math.abs(gs.dx) > Math.abs(gs.dy) * 1.5,
+      onPanResponderTerminationRequest: () => false,
       onPanResponderRelease: (_evt, gs) => {
-        if (gs.dx > 45) setDrawerOpen(true);
+        if (gs.dx > 40 || gs.vx > 0.35) setDrawerOpen(true);
       },
     })
   ).current;
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (profileTarget) {
+        setProfileTarget(null);
+        return true;
+      }
       if (dmPickerOpen) {
         setDmPickerOpen(false);
         return true;
@@ -338,6 +433,7 @@ function AppInner() {
     });
     return () => sub.remove();
   }, [
+    profileTarget,
     dmPickerOpen,
     createChannelOpen,
     createServerOpen,
@@ -357,11 +453,18 @@ function AppInner() {
   }, [currentUser]);
 
   useEffect(() => {
+    if (!booting) {
+      SplashScreen.hideAsync().catch(() => {});
+    }
+  }, [booting]);
+
+  useEffect(() => {
     loadSession().then(({ token: savedToken, apiUrl: savedUrl, prefs }) => {
       setApiUrl(savedUrl);
       setToken(savedToken);
       if (prefs) {
         setThemeName(prefs.theme || 'dark');
+        setLobbyTheme(prefs.lobbyTheme || 'studio');
         setReducedMotion(Boolean(prefs.reducedMotion));
         setCompactMode(Boolean(prefs.compactMode));
       }
@@ -370,8 +473,9 @@ function AppInner() {
   }, []);
 
   const updatePref = (patch) => {
-    const next = { theme: themeName, reducedMotion, compactMode, ...patch };
+    const next = { theme: themeName, lobbyTheme, reducedMotion, compactMode, ...patch };
     if (patch.theme !== undefined) setThemeName(patch.theme);
+    if (patch.lobbyTheme !== undefined) setLobbyTheme(patch.lobbyTheme);
     if (patch.reducedMotion !== undefined) setReducedMotion(patch.reducedMotion);
     if (patch.compactMode !== undefined) setCompactMode(patch.compactMode);
     savePrefs(next).catch(() => {});
@@ -394,6 +498,7 @@ function AppInner() {
         setChannels(data.channels || []);
         setMessagesMap(data.messagesMap || {});
         setVoiceRooms(data.voiceRooms || {});
+        setFriendships(data.friendships || []);
 
         const firstSrv = data.servers?.[0]?.id || 'home';
         const firstCh =
@@ -481,6 +586,21 @@ function AppInner() {
           setUsersMap((prev) => ({ ...prev, [u.id]: u }));
         });
 
+        socket.on('user:updated', (u) => {
+          setUsersMap((prev) => ({ ...prev, [u.id]: u }));
+          if (u.id === currentUserRef.current?.id) {
+            setCurrentUser((prev) => ({ ...prev, ...u }));
+          }
+        });
+
+        socket.on('friend:update', ({ action, friendship }) => {
+          if (!friendship) return;
+          setFriendships((prev) => {
+            const without = prev.filter((f) => f.id !== friendship.id);
+            return action === 'delete' ? without : [...without, friendship];
+          });
+        });
+
         socket.on('user:status', ({ userId, status }) => {
           setUsersMap((prev) =>
             prev[userId] ? { ...prev, [userId]: { ...prev[userId], status } } : prev
@@ -552,13 +672,13 @@ function AppInner() {
         style={[
           styles.centerBoot,
           {
-            backgroundColor: colors.bgBase,
+            backgroundColor: '#12110f',
             paddingTop: insets.top,
             paddingBottom: insets.bottom,
           },
         ]}
       >
-        <StatusBar style={themeName === 'light' ? 'dark' : 'light'} translucent />
+        <StatusBar style="light" translucent />
         <ActivityIndicator color={colors.accent} size="large" />
         <Text style={[styles.bootText, { color: colors.inkSecondary }]}>
           Connecting to Chattingo
@@ -589,7 +709,9 @@ function AppInner() {
     activeServerId === 'home'
       ? null
       : servers.find((s) => s.id === activeServerId) || servers[0];
-  const serverChannels = channels.filter((c) => c.serverId === (activeServerId === 'home' ? 'home' : activeServer?.id));
+  const serverChannels = channels.filter(
+    (c) => c.serverId === (activeServerId === 'home' ? 'home' : activeServer?.id)
+  );
   const activeChannel =
     channels.find((c) => c.id === activeChannelId) ||
     serverChannels.find((c) => c.kind !== 'voice') ||
@@ -637,6 +759,83 @@ function AppInner() {
     }
   };
 
+  const handleDeleteDm = (dm) => {
+    const partnerId = dm.dmUsers?.find((id) => id !== currentUser.id);
+    const label = (partnerId && usersMap[partnerId]?.name) || dm.name;
+    Alert.alert(`Delete chat with ${label}?`, 'Removes this 1-on-1 direct message conversation.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete Chat',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await mobileApi.deleteDm(apiUrl, dm.id);
+            const rem = channels.filter((c) => c.id !== dm.id);
+            setChannels(rem);
+            if (activeChannelId === dm.id) {
+              const fallback = rem.find((c) => c.kind !== 'voice');
+              if (fallback) {
+                setActiveServerId(fallback.serverId);
+                setActiveChannelId(fallback.id);
+              }
+            }
+          } catch (err) {
+            Alert.alert('Delete DM', err.message);
+          }
+        },
+      },
+    ]);
+  };
+
+  const handleSaveProfile = async (payload) => {
+    try {
+      const { user } = await mobileApi.updateProfile(apiUrl, payload);
+      setCurrentUser((prev) => ({ ...prev, ...user }));
+      setUsersMap((prev) => ({ ...prev, [user.id]: user }));
+      setProfileTarget(user);
+      setNotice('Profile updated');
+      setTimeout(() => setNotice(''), 2400);
+    } catch (err) {
+      Alert.alert('Profile', err.message);
+    }
+  };
+
+  const handleSendFriendRequest = async (targetUserId) => {
+    try {
+      const { friendship } = await mobileApi.sendFriendRequest(apiUrl, targetUserId);
+      setFriendships((prev) => [...prev.filter((f) => f.id !== friendship.id), friendship]);
+      setNotice('Friend request sent');
+      setTimeout(() => setNotice(''), 2400);
+    } catch (err) {
+      Alert.alert('Friend Request', err.message);
+    }
+  };
+
+  const handleRespondFriendRequest = async (requestId, action) => {
+    try {
+      const { friendship } = await mobileApi.respondFriendRequest(apiUrl, requestId, action);
+      setFriendships((prev) => {
+        const without = prev.filter((f) => f.id !== requestId);
+        return friendship.deleted ? without : [...without, friendship];
+      });
+    } catch (err) {
+      Alert.alert('Friend Request', err.message);
+    }
+  };
+
+  const handleRemoveFriend = async (userId) => {
+    try {
+      await mobileApi.removeFriend(apiUrl, userId);
+      setFriendships((prev) =>
+        prev.filter((f) => f.requesterId !== userId && f.addresseeId !== userId)
+      );
+      setNotice('Removed friend');
+      setTimeout(() => setNotice(''), 2400);
+    } catch (err) {
+      Alert.alert('Friends', err.message);
+    }
+  };
+
   const handleSend = () => {
     const clean = draft.trim();
     if (!clean || !activeChannel || !socketRef.current) return;
@@ -664,10 +863,26 @@ function AppInner() {
   };
 
   const handleReact = (msgId, key) => {
-    const msg = messages.find((m) => m.id === msgId);
-    const existing = msg?.reactions?.find((r) => r.key === key);
-    const delta = existing?.active ? -1 : 1;
-    socketRef.current?.emit('message:react', { messageId: msgId, key, label: key, delta });
+    const uid = currentUser.id;
+    setMessagesMap((prev) => ({
+      ...prev,
+      [activeChannel.id]: (prev[activeChannel.id] || []).map((m) => {
+        if (m.id !== msgId) return m;
+        const list = [...(m.reactions || [])];
+        const idx = list.findIndex((r) => r.key === key);
+        if (idx >= 0) {
+          const curUsers = Array.isArray(list[idx].users) ? list[idx].users : [];
+          const has = curUsers.includes(uid);
+          const nextUsers = has ? curUsers.filter((id) => id !== uid) : [...curUsers, uid];
+          if (nextUsers.length === 0) list.splice(idx, 1);
+          else list[idx] = { ...list[idx], users: nextUsers, count: nextUsers.length };
+        } else {
+          list.push({ key, label: key, users: [uid], count: 1 });
+        }
+        return { ...m, reactions: list };
+      }),
+    }));
+    socketRef.current?.emit('message:react', { messageId: msgId, key, label: key });
   };
 
   const handleTogglePinMessage = (msgId) => {
@@ -809,7 +1024,7 @@ function AppInner() {
       voiceRef.current?.leaveRoom();
       setActiveVoiceId(null);
     } else {
-      await voiceRef.current?.joinRoom(vc.id, muted, deafened);
+      await voiceRef.current?.joinRoom(vc.id, muted, deafened, speakerOn, vc.name);
       setActiveVoiceId(vc.id);
     }
   };
@@ -844,13 +1059,37 @@ function AppInner() {
   const topPad = Math.max(insets.top, 8);
   const bottomPad = Math.max(insets.bottom, 10);
   const otherMembers = Object.values(usersMap).filter((u) => u.id !== currentUser.id);
+  const lobbyBg =
+    lobbyTheme === 'studio'
+      ? colors.bgBase
+      : themeName === 'light'
+      ? lobbyPreset.lightBg
+      : lobbyPreset.swatch;
 
   return (
     <View
-      style={[styles.container, { backgroundColor: colors.bgBase }]}
+      style={[styles.container, { backgroundColor: lobbyBg }]}
       {...edgeSwipeResponder.panHandlers}
     >
       <StatusBar style={themeName === 'light' ? 'dark' : 'light'} translucent />
+
+      {/* Subtle Ambient Lobby Tint Layers */}
+      {lobbyTheme !== 'studio' && (
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          <View
+            style={[
+              styles.lobbyGlowTop,
+              { backgroundColor: lobbyPreset.accentTint },
+            ]}
+          />
+          <View
+            style={[
+              styles.lobbyGlowBottom,
+              { backgroundColor: lobbyPreset.accentTint },
+            ]}
+          />
+        </View>
+      )}
 
       {/* Top Bar */}
       <View
@@ -864,7 +1103,12 @@ function AppInner() {
           },
         ]}
       >
-        <Pressable onPress={() => setDrawerOpen(true)} style={styles.iconBtn} hitSlop={6}>
+        <Pressable
+          onPress={() => setDrawerOpen(true)}
+          android_ripple={null}
+          style={styles.iconBtn}
+          hitSlop={6}
+        >
           <Menu size={20} color={colors.inkPrimary} />
         </Pressable>
 
@@ -879,7 +1123,12 @@ function AppInner() {
           </Text>
         </View>
 
-        <Pressable onPress={() => setSearchOpen(true)} style={styles.iconBtn} hitSlop={6}>
+        <Pressable
+          onPress={() => setSearchOpen(true)}
+          android_ripple={null}
+          style={styles.iconBtn}
+          hitSlop={6}
+        >
           <Search size={18} color={colors.inkPrimary} />
         </Pressable>
 
@@ -888,6 +1137,7 @@ function AppInner() {
             setSettingsTab('pinned');
             setSettingsOpen(true);
           }}
+          android_ripple={null}
           style={[styles.pinBadgeBtn, { backgroundColor: colors.bgRaised, borderColor: colors.hairline }]}
           hitSlop={6}
         >
@@ -900,13 +1150,19 @@ function AppInner() {
             setSettingsTab('appearance');
             setSettingsOpen(true);
           }}
+          android_ripple={null}
           style={styles.iconBtn}
           hitSlop={6}
         >
           <SlidersHorizontal size={18} color={colors.inkPrimary} />
         </Pressable>
 
-        <Pressable onPress={() => setMembersOpen(true)} style={styles.iconBtn} hitSlop={6}>
+        <Pressable
+          onPress={() => setMembersOpen(true)}
+          android_ripple={null}
+          style={styles.iconBtn}
+          hitSlop={6}
+        >
           <Users size={18} color={colors.inkPrimary} />
         </Pressable>
       </View>
@@ -921,16 +1177,48 @@ function AppInner() {
           <View style={styles.voiceBarInfo}>
             <View style={[styles.voiceDot, { backgroundColor: colors.positive }]} />
             <Text style={[styles.voiceBarText, { color: colors.positive }]} numberOfLines={1}>
-              Voice · {activeVoiceChannel.name} ({(voiceRooms[activeVoiceChannel.id] || []).length} live)
+              {activeVoiceChannel.name} ({(voiceRooms[activeVoiceChannel.id] || []).length})
             </Text>
           </View>
           <View style={styles.voiceBarActions}>
+            <Pressable
+              onPress={() => {
+                const next = !speakerOn;
+                setSpeakerOn(next);
+                voiceRef.current?.setSpeaker(next);
+              }}
+              android_ripple={null}
+              style={[
+                styles.routeBtn,
+                {
+                  backgroundColor: speakerOn ? colors.accentSoft : colors.bgRaised,
+                  borderColor: speakerOn ? colors.accent : colors.hairlineStrong,
+                },
+              ]}
+              hitSlop={6}
+            >
+              {speakerOn ? (
+                <Volume2 size={14} color={colors.accent} />
+              ) : (
+                <Phone size={14} color={colors.inkPrimary} />
+              )}
+              <Text
+                style={[
+                  styles.routeLabel,
+                  { color: speakerOn ? colors.accent : colors.inkPrimary },
+                ]}
+              >
+                {speakerOn ? 'Speaker' : 'Earpiece'}
+              </Text>
+            </Pressable>
+
             <Pressable
               onPress={() => {
                 const next = !muted;
                 setMuted(next);
                 voiceRef.current?.setMuted(next);
               }}
+              android_ripple={null}
               style={[
                 styles.voiceCtrlBtn,
                 { backgroundColor: muted ? colors.negativeSoft : colors.bgRaised },
@@ -949,6 +1237,7 @@ function AppInner() {
                 setDeafened(next);
                 voiceRef.current?.setDeafened(next);
               }}
+              android_ripple={null}
               style={[
                 styles.voiceCtrlBtn,
                 { backgroundColor: deafened ? colors.negativeSoft : colors.bgRaised },
@@ -963,6 +1252,7 @@ function AppInner() {
             </Pressable>
             <Pressable
               onPress={handleLeaveVoice}
+              android_ripple={null}
               style={[styles.voiceCtrlBtn, { backgroundColor: colors.negativeSoft }]}
               hitSlop={6}
             >
@@ -997,6 +1287,7 @@ function AppInner() {
             <BouncyMessageCard
               msg={item}
               sender={usersMap[item.senderId]}
+              currentUserId={currentUser.id}
               isMe={item.senderId === currentUser.id}
               colors={colors}
               compactMode={compactMode}
@@ -1005,6 +1296,7 @@ function AppInner() {
               onReact={handleReact}
               onTogglePin={handleTogglePinMessage}
               onDelete={(m) => socketRef.current?.emit('message:delete', { messageId: m.id })}
+              onViewProfile={(u) => setProfileTarget(usersMap[u.id] || u)}
             />
           )}
           ListEmptyComponent={
@@ -1032,7 +1324,7 @@ function AppInner() {
             <Text style={[styles.replyBannerText, { color: colors.inkSecondary }]} numberOfLines={1}>
               Replying to {usersMap[replyTarget.senderId]?.name || 'Member'}: {replyTarget.text}
             </Text>
-            <Pressable onPress={() => setReplyTarget(null)} hitSlop={8}>
+            <Pressable onPress={() => setReplyTarget(null)} android_ripple={null} hitSlop={8}>
               <X size={16} color={colors.inkMuted} />
             </Pressable>
           </View>
@@ -1076,6 +1368,7 @@ function AppInner() {
           <Animated.View style={{ transform: [{ scale: sendScale }] }}>
             <Pressable
               onPress={handleSend}
+              android_ripple={null}
               style={[
                 styles.sendBtn,
                 { backgroundColor: draft.trim() ? colors.accent : colors.bgRaised },
@@ -1114,10 +1407,12 @@ function AppInner() {
         onOpenCreateChannel={() => setCreateChannelOpen(true)}
         onOpenSearch={() => setSearchOpen(true)}
         onOpenDmPicker={() => setDmPickerOpen(true)}
+        onDeleteDm={handleDeleteDm}
         onOpenSettings={() => {
           setSettingsTab('appearance');
           setSettingsOpen(true);
         }}
+        onOpenProfile={() => setProfileTarget(usersMap[currentUser.id] || currentUser)}
         onCycleStatus={handleCycleStatus}
         onToggleMuted={() => {
           const next = !muted;
@@ -1131,7 +1426,7 @@ function AppInner() {
         }}
       />
 
-      {/* Members Online / Offline Sheet */}
+      {/* Members Online / Offline + Friend Requests Sheet */}
       <MembersSheet
         visible={membersOpen}
         onClose={() => setMembersOpen(false)}
@@ -1139,7 +1434,12 @@ function AppInner() {
         colors={colors}
         usersMap={usersMap}
         currentUser={currentUser}
+        friendships={friendships}
         onStartDm={handleStartDm}
+        onViewProfile={(u) => setProfileTarget(usersMap[u.id] || u)}
+        onSendFriendRequest={handleSendFriendRequest}
+        onRespondFriendRequest={handleRespondFriendRequest}
+        onRemoveFriend={handleRemoveFriend}
         onCycleStatus={handleCycleStatus}
         onDeleteUser={handleDeleteUser}
       />
@@ -1159,7 +1459,7 @@ function AppInner() {
         onStartDm={handleStartDm}
       />
 
-      {/* Settings Modal (Pinned, Thread Tool, Appearance & Motion, Server/Channel Delete & Logout) */}
+      {/* Settings Modal */}
       <SettingsModal
         visible={settingsOpen}
         initialTab={settingsTab}
@@ -1174,20 +1474,40 @@ function AppInner() {
         usersMap={usersMap}
         dbMode={dbMode}
         themeName={themeName}
+        lobbyTheme={lobbyTheme}
         reducedMotion={reducedMotion}
         compactMode={compactMode}
         onToggleTheme={() => updatePref({ theme: themeName === 'dark' ? 'light' : 'dark' })}
+        onSelectLobbyTheme={(id) => updatePref({ lobbyTheme: id })}
         onToggleReducedMotion={() => updatePref({ reducedMotion: !reducedMotion })}
         onToggleCompactMode={() => updatePref({ compactMode: !compactMode })}
+        onOpenProfile={() => setProfileTarget(usersMap[currentUser.id] || currentUser)}
         onTogglePinMessage={handleTogglePinMessage}
         onTogglePinChannel={handleTogglePinChannel}
         onReplyToMessage={setReplyTarget}
         onOpenNewChannel={() => setCreateChannelOpen(true)}
         onDeleteChannel={handleDeleteChannel}
+        onDeleteDm={handleDeleteDm}
         onDeleteServer={handleDeleteServer}
         onDeleteAccount={handleDeleteUser}
         onCycleStatus={handleCycleStatus}
         onLogout={handleLogout}
+      />
+
+      {/* Custom User Profile Viewer & Editor */}
+      <ProfileModal
+        visible={Boolean(profileTarget)}
+        user={profileTarget ? usersMap[profileTarget.id] || profileTarget : null}
+        currentUserId={currentUser.id}
+        friendships={friendships}
+        insets={insets}
+        colors={colors}
+        onClose={() => setProfileTarget(null)}
+        onSaveProfile={handleSaveProfile}
+        onStartDm={handleStartDm}
+        onSendFriendRequest={handleSendFriendRequest}
+        onRespondFriendRequest={handleRespondFriendRequest}
+        onRemoveFriend={handleRemoveFriend}
       />
 
       {/* Start New DM Picker Modal */}
@@ -1210,7 +1530,7 @@ function AppInner() {
               <Text style={[styles.modalTitle, { color: colors.inkPrimary }]}>
                 New Direct Message
               </Text>
-              <Pressable onPress={() => setDmPickerOpen(false)} hitSlop={8}>
+              <Pressable onPress={() => setDmPickerOpen(false)} android_ripple={null} hitSlop={8}>
                 <X size={18} color={colors.inkSecondary} />
               </Pressable>
             </View>
@@ -1227,10 +1547,8 @@ function AppInner() {
                       setDmPickerOpen(false);
                       handleStartDm(u);
                     }}
-                    style={[
-                      styles.dmPickRow,
-                      { borderBottomColor: colors.hairline },
-                    ]}
+                    android_ripple={null}
+                    style={[styles.dmPickRow, { borderBottomColor: colors.hairline }]}
                   >
                     <View
                       style={[
@@ -1239,11 +1557,13 @@ function AppInner() {
                       ]}
                     >
                       <Text style={[styles.avatarText, { color: colors.inkPrimary }]}>
-                        {u.initials}
+                        {u.avatarIcon || u.initials}
                       </Text>
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={[styles.msgAuthor, { color: colors.inkPrimary }]}>{u.name}</Text>
+                      <Text style={[styles.msgAuthor, { color: u.tone || colors.inkPrimary }]}>
+                        {u.name}
+                      </Text>
                       <Text style={[styles.msgTime, { color: colors.inkMuted }]}>
                         {u.status || 'online'}
                       </Text>
@@ -1293,6 +1613,7 @@ function AppInner() {
                 <Pressable
                   key={hex}
                   onPress={() => setNewServerColor(hex)}
+                  android_ripple={null}
                   style={[
                     styles.swatch,
                     { backgroundColor: hex },
@@ -1304,12 +1625,14 @@ function AppInner() {
             <View style={styles.modalBtnRow}>
               <Pressable
                 onPress={() => setCreateServerOpen(false)}
+                android_ripple={null}
                 style={[styles.secBtn, { backgroundColor: colors.bgRaised }]}
               >
                 <Text style={[styles.secBtnText, { color: colors.inkPrimary }]}>Cancel</Text>
               </Pressable>
               <Pressable
                 onPress={handleCreateServer}
+                android_ripple={null}
                 style={[styles.primBtn, { backgroundColor: colors.accent }]}
               >
                 <Text style={[styles.primBtnText, { color: colors.accentInk }]}>Create</Text>
@@ -1319,7 +1642,7 @@ function AppInner() {
         </View>
       </Modal>
 
-      {/* Create Channel Modal (Text or Voice) */}
+      {/* Create Channel Modal */}
       <Modal
         visible={createChannelOpen}
         animationType="fade"
@@ -1344,6 +1667,7 @@ function AppInner() {
                 <Pressable
                   key={k.id}
                   onPress={() => setNewChannelKind(k.id)}
+                  android_ripple={null}
                   style={[
                     styles.kindBtn,
                     newChannelKind === k.id && { backgroundColor: colors.bgRaised },
@@ -1378,12 +1702,14 @@ function AppInner() {
             <View style={styles.modalBtnRow}>
               <Pressable
                 onPress={() => setCreateChannelOpen(false)}
+                android_ripple={null}
                 style={[styles.secBtn, { backgroundColor: colors.bgRaised }]}
               >
                 <Text style={[styles.secBtnText, { color: colors.inkPrimary }]}>Cancel</Text>
               </Pressable>
               <Pressable
                 onPress={handleCreateChannel}
+                android_ripple={null}
                 style={[styles.primBtn, { backgroundColor: colors.accent }]}
               >
                 <Text style={[styles.primBtnText, { color: colors.accentInk }]}>Create</Text>
@@ -1423,6 +1749,22 @@ export default function App() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  lobbyGlowTop: {
+    position: 'absolute',
+    top: 40,
+    left: -60,
+    width: 260,
+    height: 260,
+    borderRadius: 130,
+  },
+  lobbyGlowBottom: {
+    position: 'absolute',
+    bottom: 60,
+    right: -70,
+    width: 280,
+    height: 280,
+    borderRadius: 140,
+  },
   centerBoot: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   bootText: { fontSize: 13 },
   topbar: {
@@ -1432,7 +1774,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
   },
-  iconBtn: { width: 38, height: 38, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  iconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   topTitleWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 5 },
   topTitle: { fontSize: 15, fontWeight: '700' },
   pinBadgeBtn: {
@@ -1443,25 +1792,38 @@ const styles = StyleSheet.create({
     height: 30,
     borderRadius: 8,
     borderWidth: 1,
+    overflow: 'hidden',
   },
   pinBadgeCount: { fontSize: 12, fontWeight: '700' },
   voiceBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     paddingVertical: 8,
     borderBottomWidth: 1,
-    gap: 10,
+    gap: 8,
   },
-  voiceBarInfo: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  voiceBarInfo: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
   voiceDot: { width: 8, height: 8, borderRadius: 4 },
-  voiceBarText: { fontSize: 13, fontWeight: '600', flex: 1 },
+  voiceBarText: { fontSize: 12, fontWeight: '700', flex: 1 },
   voiceBarActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  voiceCtrlBtn: {
-    width: 34,
-    height: 34,
+  routeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    height: 32,
     borderRadius: 8,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  routeLabel: { fontSize: 11, fontWeight: '700' },
+  voiceCtrlBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1471,18 +1833,28 @@ const styles = StyleSheet.create({
   msgCard: {
     borderRadius: 12,
     borderWidth: 1,
+    overflow: 'hidden',
   },
-  msgHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  msgHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   avatarBox: {
     width: 28,
     height: 28,
     borderRadius: 8,
     borderWidth: 1.5,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: { fontSize: 11, fontWeight: '600' },
-  msgAuthor: { fontSize: 13, fontWeight: '600' },
+  avatarText: { fontWeight: '600' },
+  authorPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 7,
+    borderWidth: 1,
+    overflow: 'hidden',
+    maxWidth: 155,
+  },
+  msgAuthor: { fontSize: 12, fontWeight: '700' },
   msgTime: { fontSize: 11 },
   pinPill: {
     flexDirection: 'row',
@@ -1498,6 +1870,8 @@ const styles = StyleSheet.create({
     padding: 5,
     minWidth: 28,
     minHeight: 28,
+    borderRadius: 6,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1513,22 +1887,43 @@ const styles = StyleSheet.create({
   reactionPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
     paddingHorizontal: 8,
     height: 26,
     borderRadius: 999,
     borderWidth: 1,
+    overflow: 'hidden',
   },
-  reactionCount: { fontSize: 11 },
+  emojiGlyph: { fontSize: 13 },
+  reactionCount: { fontSize: 11, fontWeight: '600' },
   reactionAdd: {
     width: 26,
     height: 26,
     borderRadius: 999,
     borderWidth: 1,
     borderStyle: 'dashed',
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
+  emojiTray: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginTop: 2,
+  },
+  emojiPickBtn: {
+    width: 34,
+    height: 32,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emojiPickGlyph: { fontSize: 18 },
   emptyWrap: { padding: 40, alignItems: 'center' },
   emptyText: { fontSize: 13 },
   typingLine: { fontSize: 12, paddingHorizontal: 16, paddingBottom: 4 },
@@ -1563,6 +1958,7 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 10,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1572,6 +1968,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 18,
     gap: 14,
+    overflow: 'hidden',
   },
   modalHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   modalTitle: { fontSize: 16, fontWeight: '700' },
@@ -1591,6 +1988,7 @@ const styles = StyleSheet.create({
     height: 38,
     paddingHorizontal: 16,
     borderRadius: 8,
+    overflow: 'hidden',
     justifyContent: 'center',
   },
   secBtnText: { fontSize: 13, fontWeight: '500' },
@@ -1598,6 +1996,7 @@ const styles = StyleSheet.create({
     height: 38,
     paddingHorizontal: 16,
     borderRadius: 8,
+    overflow: 'hidden',
     justifyContent: 'center',
   },
   primBtnText: { fontSize: 13, fontWeight: '600' },

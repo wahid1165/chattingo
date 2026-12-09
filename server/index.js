@@ -328,6 +328,26 @@ app.get('/api/bootstrap', requireAuth, async (req, res) => {
   }
 });
 
+// Control 09: Update own profile (color, avatarIcon, bio, display name)
+app.patch('/api/users/me', requireAuth, writeLimiter, async (req, res) => {
+  try {
+    const { name, tone, avatarIcon, bio } = req.body || {};
+    const updated = await store.updateUserProfile({
+      userId: req.auth.sub,
+      name,
+      tone,
+      avatarIcon,
+      bio,
+    });
+    if (!updated) return res.status(404).json({ error: 'User not found' });
+    io.emit('user:updated', updated);
+    logEvent({ actorId: req.auth.sub, action: 'user.profile_update', outcome: 'ok' });
+    res.json({ user: updated });
+  } catch {
+    res.status(500).json({ error: 'Failed to update profile' });
+  }
+});
+
 // Control 09 & 10: Create or open a 1-on-1 Direct Message channel between verified user and recipient
 app.post('/api/dms', requireAuth, writeLimiter, async (req, res) => {
   try {
@@ -352,6 +372,93 @@ app.post('/api/dms', requireAuth, writeLimiter, async (req, res) => {
     res.status(201).json(channel);
   } catch {
     res.status(500).json({ error: 'Failed to open direct message' });
+  }
+});
+
+// Control 09 & 10: Delete a 1-on-1 DM chat (only participants)
+app.delete('/api/dms/:channelId', requireAuth, writeLimiter, async (req, res) => {
+  try {
+    const ch = await store.getChannelById(req.params.channelId);
+    if (!ch || ch.kind !== 'dm') {
+      return res.status(404).json({ error: 'Direct message not found' });
+    }
+    if (!Array.isArray(ch.dmUsers) || !ch.dmUsers.includes(req.auth.sub)) {
+      return res.status(403).json({ error: 'Not a participant of this direct message' });
+    }
+    await store.deleteChannel(ch.id);
+    const sockets = await io.fetchSockets();
+    sockets
+      .filter((s) => ch.dmUsers.includes(s.userId))
+      .forEach((s) => s.emit('channel:deleted', { channelId: ch.id }));
+    logEvent({ actorId: req.auth.sub, action: 'dm.delete', outcome: 'ok', resourceId: ch.id });
+    res.json({ ok: true });
+  } catch {
+    res.status(500).json({ error: 'Failed to delete direct message' });
+  }
+});
+
+async function emitFriendUpdate(userIds, payload) {
+  const targetSet = new Set(userIds.filter(Boolean));
+  const sockets = await io.fetchSockets();
+  sockets
+    .filter((s) => targetSet.has(s.userId))
+    .forEach((s) => s.emit('friend:update', payload));
+}
+
+app.post('/api/friends/request', requireAuth, writeLimiter, async (req, res) => {
+  try {
+    const { targetUserId } = req.body || {};
+    if (!targetUserId || typeof targetUserId !== 'string' || targetUserId === req.auth.sub) {
+      return res.status(400).json({ error: 'Valid targetUserId required' });
+    }
+    const target = await store.findUserById(targetUserId);
+    if (!target) return res.status(404).json({ error: 'User not found' });
+    const friendship = await store.sendFriendRequest({
+      requesterId: req.auth.sub,
+      targetUserId,
+    });
+    await emitFriendUpdate([req.auth.sub, targetUserId], { action: 'upsert', friendship });
+    res.status(201).json({ friendship });
+  } catch {
+    res.status(500).json({ error: 'Failed to send friend request' });
+  }
+});
+
+app.post('/api/friends/respond', requireAuth, writeLimiter, async (req, res) => {
+  try {
+    const { requestId, action } = req.body || {};
+    if (!requestId || (action !== 'accept' && action !== 'decline')) {
+      return res.status(400).json({ error: 'Valid requestId and action required' });
+    }
+    const result = await store.respondFriendRequest({
+      requestId,
+      userId: req.auth.sub,
+      action,
+    });
+    if (!result) return res.status(404).json({ error: 'Friend request not found' });
+    if (result === 'forbidden') return res.status(403).json({ error: 'Not allowed' });
+    await emitFriendUpdate([result.requesterId, result.addresseeId], {
+      action: result.deleted ? 'delete' : 'upsert',
+      friendship: result,
+    });
+    res.json({ friendship: result });
+  } catch {
+    res.status(500).json({ error: 'Failed to respond to friend request' });
+  }
+});
+
+app.delete('/api/friends/:userId', requireAuth, writeLimiter, async (req, res) => {
+  try {
+    const targetUserId = req.params.userId;
+    const removed = await store.removeFriend({ userId: req.auth.sub, targetUserId });
+    if (!removed) return res.status(404).json({ error: 'Friendship not found' });
+    await emitFriendUpdate([removed.requesterId, removed.addresseeId], {
+      action: 'delete',
+      friendship: removed,
+    });
+    res.json({ ok: true });
+  } catch {
+    res.status(500).json({ error: 'Failed to remove friend' });
   }
 });
 
@@ -618,18 +725,25 @@ io.on('connection', (socket) => {
     if (typeof ack === 'function') ack({ ok: true });
   });
 
-  socket.on('message:react', async ({ messageId, key, label, delta }) => {
-    const allowedKeys = new Set(['heart', 'thumbs', 'flame']);
+  socket.on('message:react', async ({ messageId, key, label }) => {
+    const allowedKeys = new Set([
+      'heart',
+      'thumbs',
+      'flame',
+      'laugh',
+      'party',
+      'eyes',
+      'hundred',
+    ]);
     if (!messageId || !allowedKeys.has(key)) return;
     const msg = await store.getMessageById(messageId);
     const ch = msg ? await store.getChannelById(msg.channelId) : null;
     if (!ch || !canAccessChannel(ch, socket.userId)) return;
-    const boundedDelta = delta > 0 ? 1 : -1;
     const updated = await store.toggleReaction({
       messageId,
       key,
       label: typeof label === 'string' ? label.slice(0, 24) : key,
-      delta: boundedDelta,
+      userId: socket.userId,
     });
     if (updated) await emitToChannelAudience(ch, 'message:reacted', updated);
   });

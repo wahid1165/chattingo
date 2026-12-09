@@ -7,6 +7,7 @@
 *::before,
 *::after {
   box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
 }
 
 html,
@@ -62,6 +63,8 @@ button {
   background: none;
   border: 0;
   padding: 0;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 button:disabled {
@@ -69,9 +72,16 @@ button:disabled {
   opacity: 0.45;
 }
 
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+button:focus {
+  outline: none;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .sr-only {
@@ -3813,4 +3823,303 @@ button:disabled {
   .options-hover-trigger span {
     display: none;
   }
+}
+
+
+/* ==========================================================================
+   v3.0 Enhancements: Colored Author Badges, 7-Emoji Picker, Lobby Themes,
+   User Profile Modal, Friend Requests, and Zero Clipped Tap Highlights
+   ========================================================================== */
+
+.msg-author-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--hairline);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  transition: transform var(--dur-micro) var(--ease-out), filter var(--dur-micro);
+}
+
+.msg-author-pill:hover {
+  filter: brightness(1.12);
+}
+
+.reaction-emoji {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.lobby-swatch-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 0;
+}
+
+.lobby-theme-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  color: var(--ink-secondary);
+  text-align: left;
+}
+
+.lobby-theme-pill:hover,
+.lobby-theme-pill.is-active {
+  background: var(--bg-raised);
+  color: var(--ink-primary);
+}
+
+.lobby-swatch-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid var(--hairline-strong);
+  flex-shrink: 0;
+}
+
+/* Custom Chat Lobby Backgrounds */
+.app-shell[data-lobby='ember-grid'] .stream-shell {
+  background-image: radial-gradient(rgba(232, 123, 53, 0.12) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.app-shell[data-lobby='midnight'] .stream-shell {
+  background-image:
+    radial-gradient(circle at 20% 20%, rgba(99, 102, 241, 0.14), transparent 45%),
+    radial-gradient(circle at 80% 75%, rgba(56, 189, 248, 0.1), transparent 45%);
+}
+
+.app-shell[data-lobby='forest'] .stream-shell {
+  background-image:
+    radial-gradient(circle at 18% 25%, rgba(76, 195, 138, 0.14), transparent 48%),
+    radial-gradient(circle at 85% 80%, rgba(20, 184, 166, 0.1), transparent 46%);
+}
+
+.app-shell[data-lobby='warm-sunset'] .stream-shell {
+  background-image:
+    radial-gradient(circle at 25% 15%, rgba(236, 72, 153, 0.12), transparent 46%),
+    radial-gradient(circle at 80% 80%, rgba(245, 158, 11, 0.12), transparent 48%);
+}
+
+/* Profile Viewer / Editor Modal */
+.profile-modal-card {
+  padding: 0;
+  overflow: hidden;
+  max-width: 440px;
+}
+
+.profile-banner {
+  position: relative;
+  height: 92px;
+  border-bottom: 2px solid var(--accent);
+}
+
+.profile-close-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  background: rgba(18, 17, 15, 0.55);
+  border-radius: 8px;
+}
+
+.profile-big-avatar {
+  position: absolute;
+  left: 20px;
+  bottom: -28px;
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
+  background: var(--bg-card);
+  border: 2.5px solid var(--accent);
+  display: grid;
+  place-items: center;
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.profile-body {
+  padding: 40px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.profile-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.profile-name {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.profile-bio-box {
+  background: var(--bg-base);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  padding: 12px;
+}
+
+.profile-section-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-muted);
+  margin-bottom: 4px;
+}
+
+.profile-bio-text {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.profile-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.channel-heading {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.swatch-row.wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline-strong);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.swatch.is-selected {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 2px;
+}
+
+.icon-pick-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.icon-pick-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--bg-base);
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+}
+
+.icon-pick-btn.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.field-textarea {
+  width: 100%;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline-strong);
+  background: var(--bg-base);
+  padding: 10px 12px;
+  font: inherit;
+  color: var(--ink-primary);
+  resize: vertical;
+}
+
+.is-danger-btn {
+  color: var(--negative);
+  border-color: var(--negative-soft);
+}
+
+.member-meta-btn {
+  text-align: left;
+  min-width: 0;
+  flex: 1;
+}
+
+.member-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.friend-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--positive-soft);
+  color: var(--positive);
+}
+
+.friend-req-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  border: 1px solid var(--hairline);
+  margin-bottom: 6px;
+}
+
+.friend-req-name {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.friend-req-btns {
+  display: flex;
+  gap: 4px;
+}
+
+.req-accept-btn,
+.req-decline-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+}
+
+.req-accept-btn {
+  background: var(--positive-soft);
+  color: var(--positive);
+}
+
+.req-decline-btn {
+  background: var(--negative-soft);
+  color: var(--negative);
 }

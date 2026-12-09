@@ -10,6 +10,7 @@ import MemberList from './components/MemberList.jsx';
 import AdvancedHoverMenu from './components/AdvancedHoverMenu.jsx';
 import ToastStack from './components/ToastStack.jsx';
 import OdometerNumber from './components/OdometerNumber.jsx';
+import ProfileModal from './components/ProfileModal.jsx';
 import { Tooltip, TooltipProvider } from './components/Tooltip.jsx';
 import {
   BottomSheet,
@@ -27,10 +28,15 @@ import {
   apiCreateDm,
   apiCreateServer,
   apiDeleteChannel,
+  apiDeleteDm,
   apiDeleteServer,
   apiDeleteUser,
   apiLogout,
+  apiRemoveFriend,
+  apiRespondFriendRequest,
+  apiSendFriendRequest,
   apiTogglePinChannel,
+  apiUpdateProfile,
   fetchBootstrap,
   getStoredToken,
   setStoredToken,
@@ -41,6 +47,7 @@ const STATUS_CYCLE = ['online', 'away', 'offline'];
 
 export default function App() {
   const [theme, setTheme] = useState('dark');
+  const [lobbyTheme, setLobbyTheme] = useState('studio');
   const [reducedMotion, setReducedMotion] = useState(false);
   const [compactMode, setCompactMode] = useState(false);
 
@@ -55,6 +62,8 @@ export default function App() {
   const [channels, setChannels] = useState([]);
   const [messagesMap, setMessagesMap] = useState({});
   const [voiceRooms, setVoiceRooms] = useState({});
+  const [friendships, setFriendships] = useState([]);
+  const [profileTarget, setProfileTarget] = useState(null);
 
   const [activeServerId, setActiveServerId] = useState('');
   const [activeChannelId, setActiveChannelId] = useState('');
@@ -146,6 +155,7 @@ export default function App() {
         setChannels(data.channels || []);
         setMessagesMap(data.messagesMap || {});
         setVoiceRooms(data.voiceRooms || {});
+        setFriendships(data.friendships || []);
 
         const firstSrv = data.servers?.[0]?.id || 'home';
         const firstCh =
@@ -247,6 +257,21 @@ export default function App() {
 
         socket.on('user:joined', (user) => {
           setUsersMap((prev) => ({ ...prev, [user.id]: user }));
+        });
+
+        socket.on('user:updated', (user) => {
+          setUsersMap((prev) => ({ ...prev, [user.id]: user }));
+          if (user.id === currentUserRef.current?.id) {
+            setCurrentUser((prev) => ({ ...prev, ...user }));
+          }
+        });
+
+        socket.on('friend:update', ({ action, friendship }) => {
+          if (!friendship) return;
+          setFriendships((prev) => {
+            const without = prev.filter((f) => f.id !== friendship.id);
+            return action === 'delete' ? without : [...without, friendship];
+          });
         });
 
         socket.on('user:status', ({ userId, status }) => {
@@ -470,6 +495,16 @@ export default function App() {
           if (ch) setActiveChannelId(ch.id);
         }
         pushToast({ title: `Deleted server ${target.item.name}`, tone: 'neutral' });
+      } else if (target.type === 'dm') {
+        await apiDeleteDm(target.item.id);
+        const remaining = channels.filter((c) => c.id !== target.item.id);
+        setChannels(remaining);
+        if (activeChannelId === target.item.id) {
+          const fallback = remaining.find((c) => c.kind !== 'voice');
+          if (fallback) handleSelectChannel(fallback.id);
+          else setActiveServerId(servers[0]?.id || 'home');
+        }
+        pushToast({ title: `Deleted DM with ${target.item.name}`, tone: 'neutral' });
       } else if (target.type === 'user') {
         await apiDeleteUser(target.item.id);
         if (target.item.id === currentUser?.id) {
@@ -577,40 +612,78 @@ export default function App() {
   };
 
   const handleToggleReaction = (msgId, key) => {
-    const msg = activeMessages.find((m) => m.id === msgId);
-    const existing = msg?.reactions?.find((r) => r.key === key);
-    const delta = existing?.active ? -1 : 1;
-
-    // Optimistic local toggle for active flag
+    const uid = currentUser?.id;
+    if (!uid) return;
     setMessagesMap((prev) => ({
       ...prev,
       [activeChannel.id]: (prev[activeChannel.id] || []).map((m) => {
         if (m.id !== msgId) return m;
-        if (existing) {
-          const nextCount = existing.count + delta;
-          return {
-            ...m,
-            reactions:
-              nextCount <= 0
-                ? m.reactions.filter((r) => r.key !== key)
-                : m.reactions.map((r) =>
-                    r.key === key ? { ...r, active: !existing.active, count: nextCount } : r
-                  ),
-          };
+        const list = [...(m.reactions || [])];
+        const idx = list.findIndex((r) => r.key === key);
+        if (idx >= 0) {
+          const curUsers = Array.isArray(list[idx].users) ? list[idx].users : [];
+          const has = curUsers.includes(uid);
+          const nextUsers = has ? curUsers.filter((id) => id !== uid) : [...curUsers, uid];
+          if (nextUsers.length === 0) list.splice(idx, 1);
+          else list[idx] = { ...list[idx], users: nextUsers, count: nextUsers.length };
+        } else {
+          list.push({ key, label: key, users: [uid], count: 1 });
         }
-        return {
-          ...m,
-          reactions: [...(m.reactions || []), { key, label: key, count: 1, active: true }],
-        };
+        return { ...m, reactions: list };
       }),
     }));
 
-    socketRef.current?.emit('message:react', {
-      messageId: msgId,
-      key,
-      label: key,
-      delta,
-    });
+    socketRef.current?.emit('message:react', { messageId: msgId, key, label: key });
+  };
+
+  const handleSaveProfile = async (payload) => {
+    try {
+      const { user } = await apiUpdateProfile(payload);
+      setCurrentUser((prev) => ({ ...prev, ...user }));
+      setUsersMap((prev) => ({ ...prev, [user.id]: user }));
+      setProfileTarget(user);
+      pushToast({ title: 'Profile updated', tone: 'positive' });
+    } catch (err) {
+      pushToast({ title: err.message, tone: 'neutral' });
+    }
+  };
+
+  const handleSendFriendRequest = async (targetUserId) => {
+    try {
+      const { friendship } = await apiSendFriendRequest(targetUserId);
+      setFriendships((prev) => [...prev.filter((f) => f.id !== friendship.id), friendship]);
+      pushToast({ title: 'Friend request sent', tone: 'positive' });
+    } catch (err) {
+      pushToast({ title: err.message, tone: 'neutral' });
+    }
+  };
+
+  const handleRespondFriendRequest = async (requestId, action) => {
+    try {
+      const { friendship } = await apiRespondFriendRequest(requestId, action);
+      setFriendships((prev) => {
+        const without = prev.filter((f) => f.id !== requestId);
+        return friendship.deleted ? without : [...without, friendship];
+      });
+      pushToast({
+        title: action === 'accept' ? 'Friend added' : 'Request declined',
+        tone: action === 'accept' ? 'positive' : 'neutral',
+      });
+    } catch (err) {
+      pushToast({ title: err.message, tone: 'neutral' });
+    }
+  };
+
+  const handleRemoveFriend = async (userId) => {
+    try {
+      await apiRemoveFriend(userId);
+      setFriendships((prev) =>
+        prev.filter((f) => f.requesterId !== userId && f.addresseeId !== userId)
+      );
+      pushToast({ title: 'Friend removed', tone: 'neutral' });
+    } catch (err) {
+      pushToast({ title: err.message, tone: 'neutral' });
+    }
   };
 
   const handleTogglePinMessage = (msgId) => {
@@ -638,7 +711,10 @@ export default function App() {
 
   return (
     <TooltipProvider>
-      <div className={`app-shell ${compactMode ? 'is-compact' : ''}`}>
+      <div
+        className={`app-shell ${compactMode ? 'is-compact' : ''}`}
+        data-lobby={lobbyTheme}
+      >
         <div className="sr-only" aria-live="polite">
           {announcement}
         </div>
@@ -674,10 +750,12 @@ export default function App() {
             onReorderPinned={handleReorderPinned}
             onTogglePinChannel={handleTogglePinChannel}
             onDeleteChannelPrompt={(ch) => setDeleteTarget({ type: 'channel', item: ch })}
+            onDeleteDmPrompt={(ch) => setDeleteTarget({ type: 'dm', item: ch })}
             onDeleteServerPrompt={(srv) => setDeleteTarget({ type: 'server', item: srv })}
             onOpenNewChannel={() => setNewChannelOpen(true)}
             onOpenInvite={() => setInviteOpen(true)}
             onOpenSearch={() => setPaletteOpen(true)}
+            onOpenMyProfile={() => setProfileTarget(usersMap[currentUser.id] || currentUser)}
             onCycleUserStatus={() => {
               const next =
                 STATUS_CYCLE[(STATUS_CYCLE.indexOf(userStatus) + 1) % STATUS_CYCLE.length];
@@ -738,16 +816,20 @@ export default function App() {
                 usersMap={usersMap}
                 messages={activeMessages}
                 theme={theme}
+                lobbyTheme={lobbyTheme}
                 reducedMotion={reducedMotion}
                 compactMode={compactMode}
                 dbMode={dbMode}
                 onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+                onSelectLobbyTheme={setLobbyTheme}
                 onToggleReducedMotion={() => setReducedMotion((v) => !v)}
                 onToggleCompactMode={() => setCompactMode((v) => !v)}
+                onOpenProfile={() => setProfileTarget(usersMap[currentUser.id] || currentUser)}
                 onOpenSheet={() => setSheetOpen(true)}
                 onOpenNewChannel={() => setNewChannelOpen(true)}
                 onOpenInvite={() => setInviteOpen(true)}
                 onDeleteChannel={(ch) => setDeleteTarget({ type: 'channel', item: ch })}
+                onDeleteDm={(ch) => setDeleteTarget({ type: 'dm', item: ch })}
                 onDeleteServer={(srv) => setDeleteTarget({ type: 'server', item: srv })}
                 onDeleteAccount={() => setDeleteTarget({ type: 'user', item: currentUser })}
                 onSignOut={handleSignOut}
@@ -795,6 +877,7 @@ export default function App() {
                   sourceRect: sourceEl.getBoundingClientRect(),
                 })
               }
+              onViewProfile={(u) => setProfileTarget(usersMap[u.id] || u)}
             />
 
             {membersOpen && (
@@ -802,7 +885,12 @@ export default function App() {
                 usersMap={usersMap}
                 memberIds={Object.keys(usersMap)}
                 currentUserId={currentUser.id}
+                friendships={friendships}
                 onStartDm={handleStartDm}
+                onViewProfile={(u) => setProfileTarget(usersMap[u.id] || u)}
+                onSendFriendRequest={handleSendFriendRequest}
+                onRespondFriendRequest={handleRespondFriendRequest}
+                onRemoveFriend={handleRemoveFriend}
                 onDeleteUserPrompt={(user) => setDeleteTarget({ type: 'user', item: user })}
               />
             )}
@@ -854,6 +942,18 @@ export default function App() {
           target={deleteTarget}
           onClose={() => setDeleteTarget(null)}
           onConfirm={handleConfirmDelete}
+        />
+
+        <ProfileModal
+          user={profileTarget ? usersMap[profileTarget.id] || profileTarget : null}
+          currentUserId={currentUser.id}
+          friendships={friendships}
+          onClose={() => setProfileTarget(null)}
+          onSaveProfile={handleSaveProfile}
+          onStartDm={handleStartDm}
+          onSendFriendRequest={handleSendFriendRequest}
+          onRespondFriendRequest={handleRespondFriendRequest}
+          onRemoveFriend={handleRemoveFriend}
         />
 
         <BottomSheet

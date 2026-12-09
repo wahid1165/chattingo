@@ -565,15 +565,20 @@ export function DeleteConfirmModal({ target, onClose, onConfirm }) {
 
   const isServer = target.type === 'server';
   const isUser = target.type === 'user';
+  const isDm = target.type === 'dm';
   const expectedName = target.item.name;
   const exactMatch = typed.trim() === expectedName;
 
   const heading = isUser
     ? `Delete user ${expectedName}`
+    : isDm
+    ? `Delete DM with ${expectedName}`
     : `Delete ${isServer ? expectedName : `#${expectedName}`}`;
 
   const bodyCopy = isUser
     ? `This permanently deletes ${expectedName}'s account and removes their messages. Type `
+    : isDm
+    ? `This deletes this direct message conversation and all its messages. Type `
     : `This permanently removes ${
         isServer ? 'the server and all its channels' : 'all messages in this channel'
       }. Type `;

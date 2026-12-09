@@ -2,25 +2,41 @@
   "expo": {
     "name": "Chattingo",
     "slug": "chattingo",
-    "version": "2.0.1",
+    "version": "3.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#12110f",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#12110f"
+    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.chattingo.app",
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "Chattingo uses the microphone when you join voice channels."
+        "NSMicrophoneUsageDescription": "Chattingo uses the microphone when you join voice channels.",
+        "UIBackgroundModes": ["audio", "voip"]
       }
     },
     "android": {
       "package": "com.chattingo.app",
-      "versionCode": 4,
+      "versionCode": 5,
       "softwareKeyboardLayoutMode": "resize",
+      "splash": {
+        "image": "./assets/splash-icon.png",
+        "resizeMode": "contain",
+        "backgroundColor": "#12110f"
+      },
       "permissions": [
         "android.permission.RECORD_AUDIO",
-        "android.permission.MODIFY_AUDIO_SETTINGS"
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+        "android.permission.WAKE_LOCK",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.BLUETOOTH_CONNECT"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#efe9de",
@@ -39,7 +55,16 @@
     },
     "owner": "wahid_1165",
     "plugins": [
-      "@config-plugins/react-native-webrtc"
+      "@config-plugins/react-native-webrtc",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#12110f",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 180
+        }
+      ],
+      "./plugins/withBackgroundVoice"
     ]
   }
 }
