@@ -379,8 +379,8 @@ export default function App() {
   const activeMessages = messagesMap[activeChannel.id] || [];
   const pinnedCount = activeMessages.filter((m) => m.pinned).length;
 
-  const handleSelectChannel = (channelId) => {
-    setMobileNavOpen(false);
+  const handleSelectChannel = (channelId, { keepDrawerOpen = false } = {}) => {
+    if (!keepDrawerOpen) setMobileNavOpen(false);
     setReplyTarget(null);
     const nextCh = channels.find((c) => c.id === channelId);
     if (!nextCh) return;
@@ -396,7 +396,7 @@ export default function App() {
     const firstText = channels.find(
       (c) => c.serverId === serverId && c.kind !== 'voice'
     );
-    if (firstText) handleSelectChannel(firstText.id);
+    if (firstText) handleSelectChannel(firstText.id, { keepDrawerOpen: true });
   };
 
   const handleCreateServer = async ({ name, initials, color, template }) => {

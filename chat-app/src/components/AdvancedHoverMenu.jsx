@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ChevronDown,
@@ -47,10 +47,25 @@ export default function AdvancedHoverMenu({
   const [open, setOpen] = useState(false);
   const [activeSub, setActiveSub] = useState(null); // 'pinned' | 'tools' | 'prefs' | 'manage'
 
+  const wrapRef = useRef(null);
   const closeTimerRef = useRef(null);
   const aimTimerRef = useRef(null);
+  const openedAtRef = useRef(0);
+  const subOpenedAtRef = useRef(0);
   const lastPointerRef = useRef({ x: 0, y: 0 });
   const submenuRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocPointer = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) {
+        setOpen(false);
+        setActiveSub(null);
+      }
+    };
+    document.addEventListener('pointerdown', onDocPointer);
+    return () => document.removeEventListener('pointerdown', onDocPointer);
+  }, [open]);
 
   // Labor illusion state
   const [summaryPhase, setSummaryPhase] = useState('idle');
@@ -64,6 +79,7 @@ export default function AdvancedHoverMenu({
 
   const openMenu = () => {
     clearTimeout(closeTimerRef.current);
+    if (!open) openedAtRef.current = Date.now();
     setOpen(true);
   };
 
@@ -109,7 +125,19 @@ export default function AdvancedHoverMenu({
       }
     }
     clearTimeout(aimTimerRef.current);
+    if (activeSub !== subId) subOpenedAtRef.current = Date.now();
     setActiveSub(subId);
+  };
+
+  const toggleSubOnClick = (subId) => {
+    if (activeSub === subId && Date.now() - subOpenedAtRef.current < 260) {
+      return;
+    }
+    setActiveSub((cur) => {
+      const next = cur === subId ? null : subId;
+      if (next) subOpenedAtRef.current = Date.now();
+      return next;
+    });
   };
 
   const runSummary = () => {
@@ -145,6 +173,7 @@ export default function AdvancedHoverMenu({
 
   return (
     <div
+      ref={wrapRef}
       className="hover-menu-wrap"
       onMouseEnter={openMenu}
       onMouseLeave={scheduleClose}
@@ -153,7 +182,13 @@ export default function AdvancedHoverMenu({
       <button
         type="button"
         className={`options-hover-trigger press-squash ${open ? 'is-open' : ''}`}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          if (open && Date.now() - openedAtRef.current < 260) return;
+          setOpen((v) => {
+            if (!v) openedAtRef.current = Date.now();
+            return !v;
+          });
+        }}
         aria-haspopup="menu"
         aria-expanded={open}
       >
@@ -170,6 +205,7 @@ export default function AdvancedHoverMenu({
           <div
             className={`dropdown-row ${activeSub === 'pinned' ? 'is-active' : ''}`}
             onMouseEnter={() => handleItemEnter('pinned')}
+            onClick={() => toggleSubOnClick('pinned')}
           >
             <Pin size={15} strokeWidth={1.5} />
             <span>Pinned messages</span>
@@ -177,7 +213,12 @@ export default function AdvancedHoverMenu({
             <ChevronRight size={14} strokeWidth={1.5} className="row-arrow" />
 
             {activeSub === 'pinned' && (
-              <div ref={submenuRef} className="hover-submenu wide" role="menu">
+              <div
+                ref={submenuRef}
+                className="hover-submenu wide"
+                role="menu"
+                onClick={(e) => e.stopPropagation()}
+              >
                 <div className="submenu-head">Pinned in #{channel.name}</div>
                 {pinnedMessages.length > 0 ? (
                   pinnedMessages.map((pm) => (
@@ -200,13 +241,19 @@ export default function AdvancedHoverMenu({
           <div
             className={`dropdown-row ${activeSub === 'tools' ? 'is-active' : ''}`}
             onMouseEnter={() => handleItemEnter('tools')}
+            onClick={() => toggleSubOnClick('tools')}
           >
             <FileText size={15} strokeWidth={1.5} />
             <span>Thread tools</span>
             <ChevronRight size={14} strokeWidth={1.5} className="row-arrow" />
 
             {activeSub === 'tools' && (
-              <div ref={submenuRef} className="hover-submenu wide" role="menu">
+              <div
+                ref={submenuRef}
+                className="hover-submenu wide"
+                role="menu"
+                onClick={(e) => e.stopPropagation()}
+              >
                 <div className="submenu-head">Thread actions</div>
 
                 <button
@@ -266,13 +313,19 @@ export default function AdvancedHoverMenu({
           <div
             className={`dropdown-row ${activeSub === 'prefs' ? 'is-active' : ''}`}
             onMouseEnter={() => handleItemEnter('prefs')}
+            onClick={() => toggleSubOnClick('prefs')}
           >
             <Activity size={15} strokeWidth={1.5} />
             <span>Appearance & motion</span>
             <ChevronRight size={14} strokeWidth={1.5} className="row-arrow" />
 
             {activeSub === 'prefs' && (
-              <div ref={submenuRef} className="hover-submenu" role="menu">
+              <div
+                ref={submenuRef}
+                className="hover-submenu"
+                role="menu"
+                onClick={(e) => e.stopPropagation()}
+              >
                 <button type="button" className="submenu-btn" onClick={onToggleTheme}>
                   {theme === 'dark' ? <Sun size={15} strokeWidth={1.5} /> : <Moon size={15} strokeWidth={1.5} />}
                   <span>{theme === 'dark' ? 'Switch to light paper' : 'Switch to dark studio'}</span>
@@ -312,13 +365,19 @@ export default function AdvancedHoverMenu({
             <div
               className={`dropdown-row ${activeSub === 'manage' ? 'is-active' : ''}`}
               onMouseEnter={() => handleItemEnter('manage')}
+              onClick={() => toggleSubOnClick('manage')}
             >
               <Hash size={15} strokeWidth={1.5} />
               <span>Server & channel</span>
               <ChevronRight size={14} strokeWidth={1.5} className="row-arrow" />
 
               {activeSub === 'manage' && (
-                <div ref={submenuRef} className="hover-submenu" role="menu">
+                <div
+                  ref={submenuRef}
+                  className="hover-submenu"
+                  role="menu"
+                  onClick={(e) => e.stopPropagation()}
+                >
                   <button
                     type="button"
                     className="submenu-btn"
