@@ -38,6 +38,7 @@ import {
   apiTogglePinChannel,
   apiUpdateProfile,
   fetchBootstrap,
+  fetchVoiceIce,
   getStoredPrefs,
   getStoredToken,
   saveStoredPrefs,
@@ -227,6 +228,7 @@ export default function App() {
 
         const voiceMgr = createVoiceManager(socket, {
           onStatusToast: pushToast,
+          getIceServers: fetchVoiceIce,
         });
         voiceRef.current = voiceMgr;
 

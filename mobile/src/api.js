@@ -108,6 +108,8 @@ export const mobileApi = {
     apiRequest(baseUrl, '/api/auth/logout', { method: 'POST' }),
   bootstrap: (baseUrl, token) =>
     apiRequest(baseUrl, '/api/bootstrap', { token }),
+  voiceIce: (baseUrl) =>
+    apiRequest(baseUrl, '/api/voice/ice'),
   updateProfile: (baseUrl, payload) =>
     apiRequest(baseUrl, '/api/users/me', { method: 'PATCH', body: payload }),
   createServer: (baseUrl, payload) =>

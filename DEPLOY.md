@@ -56,6 +56,9 @@
    - `DATABASE_URL`: your Neon PostgreSQL string
    - `JWT_SECRET`: any long random string
    - `CLIENT_ORIGIN`: your Vercel web URL (e.g. `https://chattingo.vercel.app`)
+   - *(Recommended for long-distance / 4G-5G calls)* Add **one** free TURN provider:
+     - **Cloudflare Realtime TURN (1TB/month free):** `CLOUDFLARE_TURN_KEY_ID` + `CLOUDFLARE_TURN_API_TOKEN`
+     - **Metered Open Relay (free tier):** `METERED_APP_NAME` + `METERED_API_KEY` (or `METERED_SECRET_KEY`)
 4. Copy your Render URL (e.g. `https://chattingo-server.onrender.com`).
 
 ### B. Web App on Vercel (Free)

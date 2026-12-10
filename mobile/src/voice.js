@@ -28,12 +28,20 @@ try {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const FALLBACK_STUN = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+];
+
 /**
  * Mobile WebRTC Voice Manager for Phone <-> Web and Phone <-> Phone calls.
- * Supports Speaker <-> Earpiece audio routing via InCallManager and keeps
- * calls active in background / with screen off via Android Foreground Service.
+ * Supports nearby LAN and long-distance TURN relay via /api/voice/ice,
+ * ICE candidate queuing, ICE restart, Speaker <-> Earpiece audio routing,
+ * and Android background Foreground Service keep-alive.
  */
-export function createMobileVoiceManager(socket, { onNotice }) {
+export function createMobileVoiceManager(socket, { onNotice, getIceServers } = {}) {
   const PeerConn = webrtcLib?.RTCPeerConnection || globalThis.RTCPeerConnection;
   const SessDesc = webrtcLib?.RTCSessionDescription || globalThis.RTCSessionDescription;
   const IceCand = webrtcLib?.RTCIceCandidate || globalThis.RTCIceCandidate;
@@ -41,22 +49,45 @@ export function createMobileVoiceManager(socket, { onNotice }) {
   const hasNativeRtc = Boolean(PeerConn && mediaDevices?.getUserMedia);
 
   const peers = new Map();
+  const pendingCandidates = new Map();
   const remoteStreams = new Map();
+  const restartedPeers = new Set();
   let localStream = null;
   let isDeafened = false;
   let keepAliveActive = false;
 
-  const iceServers = [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-  ];
+  let activeIceServers = buildFallbackIceServers();
+  let hasTurnServer = Boolean(process.env.EXPO_PUBLIC_TURN_URL);
+  let lastIceFetchAt = 0;
 
-  if (process.env.EXPO_PUBLIC_TURN_URL) {
-    iceServers.push({
-      urls: process.env.EXPO_PUBLIC_TURN_URL,
-      username: process.env.EXPO_PUBLIC_TURN_USERNAME || '',
-      credential: process.env.EXPO_PUBLIC_TURN_CREDENTIAL || '',
-    });
+  function buildFallbackIceServers() {
+    const list = [...FALLBACK_STUN];
+    if (process.env.EXPO_PUBLIC_TURN_URL) {
+      list.push({
+        urls: process.env.EXPO_PUBLIC_TURN_URL,
+        username: process.env.EXPO_PUBLIC_TURN_USERNAME || '',
+        credential: process.env.EXPO_PUBLIC_TURN_CREDENTIAL || '',
+      });
+    }
+    return list;
+  }
+
+  async function refreshIceServers() {
+    if (!getIceServers) return activeIceServers;
+    if (Date.now() - lastIceFetchAt < 5 * 60_000 && activeIceServers.length > 0) {
+      return activeIceServers;
+    }
+    try {
+      const data = await getIceServers();
+      if (Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
+        activeIceServers = data.iceServers;
+        hasTurnServer = Boolean(data.hasTurn || process.env.EXPO_PUBLIC_TURN_URL);
+        lastIceFetchAt = Date.now();
+      }
+    } catch {
+      // Keep fallback STUN servers if /api/voice/ice fails
+    }
+    return activeIceServers;
   }
 
   async function requestAndroidAudioPermissions() {
@@ -142,13 +173,31 @@ export function createMobileVoiceManager(socket, { onNotice }) {
     }
   }
 
+  async function flushPendingCandidates(remoteSocketId, pc) {
+    const queued = pendingCandidates.get(remoteSocketId);
+    if (!queued || queued.length === 0 || !IceCand) return;
+    pendingCandidates.delete(remoteSocketId);
+    for (const cand of queued) {
+      try {
+        await pc.addIceCandidate(new IceCand(cand));
+      } catch {
+        // Ignore stale candidates
+      }
+    }
+  }
+
   function createPeer(remoteSocketId) {
     if (!hasNativeRtc) return null;
     if (peers.has(remoteSocketId)) return peers.get(remoteSocketId);
 
-    const pc = new PeerConn({ iceServers });
+    const pc = new PeerConn({
+      iceServers: activeIceServers,
+      iceCandidatePoolSize: 4,
+    });
     if (localStream) {
       localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
+    } else if (typeof pc.addTransceiver === 'function') {
+      pc.addTransceiver('audio', { direction: 'recvonly' });
     }
 
     pc.onicecandidate = (event) => {
@@ -172,8 +221,32 @@ export function createMobileVoiceManager(socket, { onNotice }) {
       }
     };
 
+    pc.oniceconnectionstatechange = async () => {
+      if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+        restartedPeers.delete(remoteSocketId);
+      } else if (pc.iceConnectionState === 'failed') {
+        if (!restartedPeers.has(remoteSocketId) && (socket.id || '') > remoteSocketId) {
+          restartedPeers.add(remoteSocketId);
+          try {
+            const offer = await pc.createOffer({ iceRestart: true, offerToReceiveAudio: true });
+            await pc.setLocalDescription(offer);
+            socket.emit('voice:signal', {
+              toSocketId: remoteSocketId,
+              signal: { type: 'sdp', sdp: pc.localDescription },
+            });
+            return;
+          } catch {
+            // Fall through to notice below
+          }
+        }
+        if (!hasTurnServer) {
+          onNotice?.('Network firewall blocked direct audio (TURN relay needed on Render)');
+        }
+      }
+    };
+
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+      if (pc.connectionState === 'closed') {
         cleanupPeer(remoteSocketId);
       }
     };
@@ -183,6 +256,8 @@ export function createMobileVoiceManager(socket, { onNotice }) {
   }
 
   function cleanupPeer(remoteSocketId) {
+    restartedPeers.delete(remoteSocketId);
+    pendingCandidates.delete(remoteSocketId);
     const pc = peers.get(remoteSocketId);
     if (pc) {
       pc.close();
@@ -196,7 +271,7 @@ export function createMobileVoiceManager(socket, { onNotice }) {
 
     async joinRoom(channelId, muted = false, deafened = false, speakerOn = true, roomName = '') {
       isDeafened = deafened;
-      await ensureMic(muted);
+      await Promise.all([ensureMic(muted), refreshIceServers()]);
 
       if (InCallManager) {
         try {
@@ -255,6 +330,7 @@ export function createMobileVoiceManager(socket, { onNotice }) {
 
     async handlePeersList(peerList) {
       if (!hasNativeRtc) return;
+      await refreshIceServers();
       for (const peer of peerList) {
         const pc = createPeer(peer.socketId);
         if (!pc) continue;
@@ -269,11 +345,23 @@ export function createMobileVoiceManager(socket, { onNotice }) {
 
     async handleSignal({ fromSocketId, signal }) {
       if (!hasNativeRtc || !SessDesc) return;
+      await refreshIceServers();
       const pc = createPeer(fromSocketId);
       if (!pc) return;
       if (signal.type === 'sdp') {
+        const isOffer = signal.sdp.type === 'offer';
+        if (isOffer && pc.signalingState !== 'stable') {
+          const isPolite = (socket.id || '') < fromSocketId;
+          if (!isPolite) return;
+          try {
+            await pc.setLocalDescription({ type: 'rollback' });
+          } catch {
+            // Ignore rollback if unsupported
+          }
+        }
         await pc.setRemoteDescription(new SessDesc(signal.sdp));
-        if (signal.sdp.type === 'offer') {
+        await flushPendingCandidates(fromSocketId, pc);
+        if (isOffer) {
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
           socket.emit('voice:signal', {
@@ -282,10 +370,16 @@ export function createMobileVoiceManager(socket, { onNotice }) {
           });
         }
       } else if (signal.type === 'candidate' && signal.candidate && IceCand) {
-        try {
-          await pc.addIceCandidate(new IceCand(signal.candidate));
-        } catch {
-          // Ignore stale candidates
+        if (pc.remoteDescription && pc.remoteDescription.type) {
+          try {
+            await pc.addIceCandidate(new IceCand(signal.candidate));
+          } catch {
+            // Ignore stale candidates
+          }
+        } else {
+          const q = pendingCandidates.get(fromSocketId) || [];
+          q.push(signal.candidate);
+          pendingCandidates.set(fromSocketId, q);
         }
       }
     },

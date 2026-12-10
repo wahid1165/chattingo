@@ -558,6 +558,7 @@ function AppInner() {
             setNotice(msg);
             setTimeout(() => setNotice(''), 3200);
           },
+          getIceServers: () => mobileApi.voiceIce(apiUrl),
         });
         voiceRef.current = voiceMgr;
 

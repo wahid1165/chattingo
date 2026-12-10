@@ -239,5 +239,12 @@ sockB.disconnect();
 await api(`/api/servers/${srvId}`, { method: 'DELETE', token: tokenA });
 await api(`/api/users/${idA}`, { method: 'DELETE', token: tokenA });
 await api(`/api/users/${idB}`, { method: 'DELETE', token: tokenB });
-console.log('✓ Test cleanup complete — all 12 security boundary checks passed.');
+const unauthIce = await api('/api/voice/ice');
+assert.equal(unauthIce.status, 401, 'Unauthenticated /api/voice/ice must fail (401)');
+const authIce = await api('/api/voice/ice', { token: tokenA });
+assert.equal(authIce.status, 200, 'Authenticated /api/voice/ice must succeed (200)');
+assert.ok(Array.isArray(authIce.data.iceServers) && authIce.data.iceServers.length >= 2);
+console.log('✓ 13 Voice ICE config endpoint enforces auth and returns STUN/TURN list');
+
+console.log('✓ Test cleanup complete — all 13 security boundary checks passed.');
 process.exit(0);

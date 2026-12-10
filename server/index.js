@@ -334,6 +334,129 @@ app.get('/api/bootstrap', requireAuth, async (req, res) => {
   }
 });
 
+const DEFAULT_STUN_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+];
+let cachedIcePayload = null;
+let cachedIceExpiresAt = 0;
+
+async function buildVoiceIcePayload() {
+  if (cachedIcePayload && Date.now() < cachedIceExpiresAt) {
+    return cachedIcePayload;
+  }
+
+  const iceServers = [...DEFAULT_STUN_SERVERS];
+  let hasTurn = false;
+
+  // Option 1: Cloudflare Realtime TURN (free 1TB/mo tier)
+  const cfKeyId = process.env.CLOUDFLARE_TURN_KEY_ID?.trim();
+  const cfToken = process.env.CLOUDFLARE_TURN_API_TOKEN?.trim();
+  if (cfKeyId && cfToken) {
+    try {
+      const cfRes = await fetch(
+        `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(cfKeyId)}/credentials/generate-ice-servers`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cfToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ ttl: 86400 }),
+          signal: AbortSignal.timeout(4000),
+        }
+      );
+      if (cfRes.ok) {
+        const data = await cfRes.json();
+        if (Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
+          iceServers.push(...data.iceServers);
+          hasTurn = true;
+        }
+      }
+    } catch {
+      // Fall back to next TURN provider or STUN
+    }
+  }
+
+  // Option 2: Metered.ca Open Relay (free tier via API Key or Secret Key)
+  const meteredApp = process.env.METERED_APP_NAME?.trim();
+  const meteredApiKey = process.env.METERED_API_KEY?.trim();
+  const meteredSecret = process.env.METERED_SECRET_KEY?.trim();
+  if (!hasTurn && meteredApp && meteredApiKey) {
+    try {
+      const mRes = await fetch(
+        `https://${encodeURIComponent(meteredApp)}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(meteredApiKey)}`,
+        { signal: AbortSignal.timeout(4000) }
+      );
+      if (mRes.ok) {
+        const list = await mRes.json();
+        if (Array.isArray(list) && list.length > 0) {
+          iceServers.push(...list);
+          hasTurn = true;
+        }
+      }
+    } catch {
+      // Fall back safely
+    }
+  } else if (!hasTurn && meteredApp && meteredSecret) {
+    try {
+      const mRes = await fetch(
+        `https://${encodeURIComponent(meteredApp)}.metered.live/api/v1/turn/credential?secretKey=${encodeURIComponent(meteredSecret)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expiryInSeconds: 14400, label: 'chattingo-voice' }),
+          signal: AbortSignal.timeout(4000),
+        }
+      );
+      if (mRes.ok) {
+        const cred = await mRes.json();
+        if (cred?.username && cred?.password) {
+          iceServers.push(
+            { urls: 'turn:global.relay.metered.ca:80', username: cred.username, credential: cred.password },
+            { urls: 'turn:global.relay.metered.ca:80?transport=tcp', username: cred.username, credential: cred.password },
+            { urls: 'turn:global.relay.metered.ca:443', username: cred.username, credential: cred.password },
+            { urls: 'turns:global.relay.metered.ca:443?transport=tcp', username: cred.username, credential: cred.password }
+          );
+          hasTurn = true;
+        }
+      }
+    } catch {
+      // Fall back safely
+    }
+  }
+
+  // Option 3: Custom static TURN server(s) via Render env vars
+  const customTurn = (process.env.TURN_URLS || process.env.TURN_URL || '').trim();
+  if (customTurn) {
+    const urls = customTurn
+      .split(',')
+      .map((u) => u.trim())
+      .filter(Boolean);
+    if (urls.length > 0) {
+      iceServers.push({
+        urls: urls.length === 1 ? urls[0] : urls,
+        username: process.env.TURN_USERNAME || '',
+        credential: process.env.TURN_CREDENTIAL || '',
+      });
+      hasTurn = true;
+    }
+  }
+
+  const payload = { iceServers, hasTurn };
+  // Cache dynamic TURN credentials briefly (15 min) or fallback for 1 min
+  cachedIcePayload = payload;
+  cachedIceExpiresAt = Date.now() + (hasTurn ? 15 * 60_000 : 60_000);
+  return payload;
+}
+
+app.get('/api/voice/ice', requireAuth, async (_req, res) => {
+  const payload = await buildVoiceIcePayload();
+  res.json(payload);
+});
+
 // Control 09: Update own profile (color, avatarIcon, bio, display name, theme prefs)
 app.patch('/api/users/me', requireAuth, writeLimiter, async (req, res) => {
   try {

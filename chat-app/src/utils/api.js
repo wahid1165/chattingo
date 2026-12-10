@@ -90,6 +90,10 @@ export function fetchBootstrap(token) {
   return request('/api/bootstrap', { token });
 }
 
+export function fetchVoiceIce() {
+  return request('/api/voice/ice');
+}
+
 export function apiCreateServer(payload) {
   return request('/api/servers', { method: 'POST', body: payload });
 }
